@@ -2,6 +2,7 @@
 
 **面向缠论（Chan Theory）量化引擎的开源逐根截断回放（`bars[:k+1]`）未来函数基准测试与《缠中说禅108课》边界用例套件。**
 
+[![CI](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/python-3.10+-green.svg)](pyproject.toml)
 [![Governance: Research Only](https://img.shields.io/badge/LIVE__TRADING__APPROVED-NO-lightgrey.svg)](DISCLAIMER.md)

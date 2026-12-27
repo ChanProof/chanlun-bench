@@ -1003,7 +1003,10 @@ def write_dataset(output_path: Path) -> dict[str, Any]:
 
 
 def default_dataset_path() -> Path:
-    """Resolve the repository's default `datasets/canon_edge_cases_v1.json` path."""
+    """Resolve the bundled `canon_edge_cases_v1.json` dataset path."""
+    bundled = Path(__file__).resolve().parent / "data" / "canon_edge_cases_v1.json"
+    if bundled.is_file():
+        return bundled
     return Path(__file__).resolve().parents[2] / "datasets" / "canon_edge_cases_v1.json"
 
 

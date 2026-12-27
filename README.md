@@ -2,6 +2,7 @@
 
 **Open-source causal replay (`bars[:k+1]`) look-ahead bias benchmark & 108-lesson canon edge-case suite for ChanLun (Chan Theory) engines.**
 
+[![CI](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/python-3.10+-green.svg)](pyproject.toml)
 [![Governance: Research Only](https://img.shields.io/badge/LIVE__TRADING__APPROVED-NO-lightgrey.svg)](DISCLAIMER.md)
