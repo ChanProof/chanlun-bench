@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chanlun-bench"
+version = "0.1.0"
+description = "Open-source causal replay (sub[:K+1]) look-ahead bias benchmark and 108-lesson canon edge-case suite for ChanLun (Chan Theory) engines."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "ChanProof Open Source Contributors" }
+]
+keywords = [
+    "chanlun",
+    "chan-theory",
+    "look-ahead-bias",
+    "causal-replay",
+    "quantitative-finance",
+    "benchmark",
+    "non-repainting",
+    "cryptographic-verification"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Software Development :: Testing"
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4"]
+czsc = ["czsc"]
+chanpy = ["chan.py"]
+
+[project.scripts]
+chanlun-bench = "chanlun_bench.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
