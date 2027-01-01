@@ -11,6 +11,14 @@ from chanlun_bench.canonical import (
     verify_blind_commit,
 )
 from chanlun_bench.causal_harness import evaluate_adapter, evaluate_fixture
+from chanlun_bench.csv_audit import (
+    CsvAuditDefect,
+    CsvAuditSummary,
+    CsvSignalRow,
+    audit_csv_rows,
+    audit_csv_snapshots,
+    write_csv_audit_bundle,
+)
 from chanlun_bench.dataset_generator import (
     DATASET_SCHEMA_VERSION,
     build_canon_edge_cases,
@@ -25,7 +33,7 @@ from chanlun_bench.models import (
     Signal,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -34,8 +42,13 @@ __all__ = [
     "AdapterSummary",
     "Bar",
     "CaseResult",
+    "CsvAuditDefect",
+    "CsvAuditSummary",
+    "CsvSignalRow",
     "EdgeCaseFixture",
     "Signal",
+    "audit_csv_rows",
+    "audit_csv_snapshots",
     "build_canon_edge_cases",
     "canonical_json_dumps",
     "compute_blind_commit",
@@ -44,5 +57,6 @@ __all__ = [
     "load_dataset",
     "sha256_hex",
     "verify_blind_commit",
+    "write_csv_audit_bundle",
     "write_dataset",
 ]

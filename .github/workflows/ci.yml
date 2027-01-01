@@ -26,3 +26,5 @@ jobs:
         run: python -B -m pytest -q
       - name: Run causal replay demo benchmark
         run: chanlun-bench run --demo --output /tmp/chanlun_bench_demo
+      - name: Run CSV anti-repaint demo audit
+        run: chanlun-bench audit-csv --demo --output /tmp/chanlun_bench_csv_demo

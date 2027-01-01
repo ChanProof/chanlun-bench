@@ -1,0 +1,7 @@
+Date/Time,Type,Signal,Price
+2026-01-05 10:00,Entry Long,B1,100.00
+2026-01-06 11:00,Exit Long,S1,110.00
+2026-01-06 15:00,Entry Long,B1,102.00
+2026-01-07 10:00,Exit Short,S1,108.50
+2026-01-08 14:00,Exit Long,S2,112.00
+2026-01-09 10:00,Entry Long,B1,115.00

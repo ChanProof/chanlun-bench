@@ -17,6 +17,12 @@ from chanlun_bench.adapters import (
     list_adapters,
 )
 from chanlun_bench.causal_harness import evaluate_adapter
+from chanlun_bench.csv_audit import (
+    SUPPORTED_PLATFORMS,
+    audit_csv_snapshots,
+    load_demo_csv_sample_specs,
+    write_csv_audit_bundle,
+)
 from chanlun_bench.dataset_generator import (
     default_dataset_path,
     load_dataset,
@@ -78,6 +84,74 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser("list-adapters", help="List registered adapters and availability")
+
+    csv_parser = subparsers.add_parser(
+        "audit-csv",
+        help="Audit early vs late exported CSV signal snapshots for repainting and look-ahead bias",
+    )
+    csv_mode = csv_parser.add_mutually_exclusive_group(required=True)
+    csv_mode.add_argument(
+        "--demo",
+        action="store_true",
+        help="Run all three bundled synthetic CSV snapshot pairs (TDX, TradingView, Python).",
+    )
+    csv_mode.add_argument(
+        "--early",
+        type=Path,
+        default=None,
+        help="Path to the earlier exported signal CSV snapshot.",
+    )
+    csv_parser.add_argument(
+        "--late",
+        type=Path,
+        default=None,
+        help="Path to the later exported signal CSV snapshot (required with --early).",
+    )
+    csv_parser.add_argument(
+        "--platform",
+        choices=SUPPORTED_PLATFORMS,
+        default="auto",
+        help="Column normalization profile (default: auto).",
+    )
+    csv_parser.add_argument(
+        "--cutoff",
+        type=str,
+        default=None,
+        help="Optional cutoff timestamp (defaults to max timestamp in early CSV).",
+    )
+    csv_parser.add_argument(
+        "--price-tol",
+        type=float,
+        default=1e-6,
+        help="Absolute price tolerance for matching signals (default: 1e-6).",
+    )
+    csv_parser.add_argument("--ts-col", type=str, default=None, help="Explicit timestamp column name.")
+    csv_parser.add_argument("--kind-col", type=str, default=None, help="Explicit signal/kind column name.")
+    csv_parser.add_argument("--price-col", type=str, default=None, help="Explicit price column name.")
+    csv_parser.add_argument("--id-col", type=str, default=None, help="Explicit signal_id column name.")
+    csv_parser.add_argument(
+        "--confirm-ts-col",
+        type=str,
+        default=None,
+        help="Explicit confirm_ts / birth_ts column name.",
+    )
+    csv_parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("artifacts/csv_audit"),
+        help="Directory for csv_audit_report.md, csv_audit_scorecard.json, and blind_commit_manifest.json.",
+    )
+    csv_parser.add_argument(
+        "--salt-hex",
+        type=str,
+        default=None,
+        help="Optional 64-char hex string (32-byte salt) for CHANPROOF_BLIND_COMMIT_V1.",
+    )
+    csv_parser.add_argument(
+        "--strict-exit",
+        action="store_true",
+        help="Return exit code 1 if any audited snapshot pair fails anti-repaint checks.",
+    )
     return parser
 
 
@@ -160,6 +234,82 @@ def _cmd_list_adapters() -> int:
     return 0
 
 
+def _cmd_audit_csv(args: argparse.Namespace) -> int:
+    if args.demo:
+        if args.late is not None:
+            print("[chanlun-bench] Error: --late cannot be used with --demo.", file=sys.stderr)
+            return 2
+        mode = "demo"
+        specs = load_demo_csv_sample_specs()
+    else:
+        if args.late is None:
+            print("[chanlun-bench] Error: --late is required when using --early.", file=sys.stderr)
+            return 2
+        mode = "standard"
+        specs = [
+            {
+                "case_name": f"{args.early.stem}_vs_{args.late.stem}",
+                "platform": args.platform,
+                "early_path": args.early,
+                "late_path": args.late,
+            }
+        ]
+
+    summaries = []
+    try:
+        for spec in specs:
+            summaries.append(
+                audit_csv_snapshots(
+                    spec["early_path"],
+                    spec["late_path"],
+                    platform=spec["platform"],
+                    cutoff_ts=args.cutoff,
+                    price_tol=args.price_tol,
+                    ts_col=args.ts_col,
+                    kind_col=args.kind_col,
+                    price_col=args.price_col,
+                    id_col=args.id_col,
+                    confirm_ts_col=args.confirm_ts_col,
+                    case_name=spec["case_name"],
+                )
+            )
+        paths = write_csv_audit_bundle(
+            args.output,
+            summaries,
+            mode=mode,
+            salt_hex=args.salt_hex,
+        )
+    except ValueError as exc:
+        print(f"[chanlun-bench] Error: {exc}", file=sys.stderr)
+        return 2
+
+    scorecard = json.loads(paths["scorecard"].read_text(encoding="utf-8"))
+    manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    print(f"chanlun-bench audit-csv completed ({mode} mode, {len(summaries)} pair(s))")
+    for item in summaries:
+        print(
+            f"  - {item.case_name} [{item.platform}] status={item.status} "
+            f"window={item.total_early_in_window}/{item.total_late_in_window} "
+            f"unchanged={item.unchanged_signals} "
+            f"disappeared={item.disappeared_signals} "
+            f"backfilled={item.backfilled_signals} "
+            f"shifted={item.shifted_signals} "
+            f"mutated={item.mutated_signals} "
+            f"causal_violations={item.causal_order_violations} "
+            f"post_cutoff={item.new_post_cutoff_signals} "
+            f"repaint={item.overall_repaint_rate * 100.0:.2f}%"
+        )
+    print(f"  scorecard_sha256:  {scorecard['scorecard_sha256']}")
+    print(f"  commitment_sha256: {manifest['commitment']['commitment_sha256']}")
+    print(f"  report:            {paths['report']}")
+    print(f"  scorecard:         {paths['scorecard']}")
+    print(f"  manifest:          {paths['manifest']}")
+
+    if args.strict_exit and any(not item.passed for item in summaries):
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -169,6 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_generate_dataset(args)
     if args.command == "list-adapters":
         return _cmd_list_adapters()
+    if args.command == "audit-csv":
+        return _cmd_audit_csv(args)
     parser.error(f"Unhandled command: {args.command}")
     return 2
 

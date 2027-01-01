@@ -29,6 +29,25 @@ def test_custom_adapter_example_executes_cleanly() -> None:
     assert "Retroactive repaint:0.00%" in proc.stdout
 
 
+def test_csv_audit_example_executes_cleanly() -> None:
+    example = _REPO_ROOT / "examples" / "csv_audit_quickstart.py"
+    assert example.is_file()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(_REPO_ROOT / "src")
+    proc = subprocess.run(
+        [sys.executable, "-B", str(example)],
+        cwd=str(_REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "[REPAINT_DETECTED] tdx_zig_repaint_demo (tdx)" in proc.stdout
+    assert "[REPAINT_DETECTED] tradingview_pine_lookahead_demo (tradingview)" in proc.stdout
+    assert "[PASS] python_causal_clean_demo (python)" in proc.stdout
+
+
 def test_docs_and_visual_assets_exist() -> None:
     for rel in [
         "README.md",
@@ -50,6 +69,11 @@ def test_repository_public_hygiene_no_keys_or_local_paths() -> None:
         re.compile(r"[A-Za-z]:\\\\"),
         re.compile(r"[A-Za-z]:\\Users\\"),
         re.compile(r"/Users/[A-Za-z0-9._-]+/"),
+        re.compile(r"ChanProof-Clean-Core-V2"),
+        re.compile(r"\braw_1m\b"),
+        re.compile(r"\bRESOLUTION-03\b"),
+        re.compile(r"\bCP(?:0[1-9]|[12][0-9]|3[0-6])\b"),
+        re.compile(r"\bwowu14877\b"),
     ]
     this_file = Path(__file__).resolve()
     for path in _REPO_ROOT.rglob("*"):
@@ -59,7 +83,7 @@ def test_repository_public_hygiene_no_keys_or_local_paths() -> None:
             continue
         if path.resolve() == this_file:
             continue
-        if path.suffix.lower() not in {".py", ".md", ".toml", ".json", ".txt", ".yml", ".yaml"}:
+        if path.suffix.lower() not in {".py", ".md", ".toml", ".json", ".txt", ".yml", ".yaml", ".csv"}:
             continue
         text = path.read_text(encoding="utf-8")
         for pattern in banned_regexes:

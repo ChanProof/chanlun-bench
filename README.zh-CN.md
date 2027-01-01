@@ -25,8 +25,8 @@
 
 [ChanProof · chanlun-bench](https://github.com/ChanProof/chanlun-bench) · [Provenance / 来源](PROVENANCE.md) · MIT · Copyright (c) 2026 ChanProof Open Source Contributors
 
-> **一行命令，10 秒抓出任意缠论量化引擎中隐蔽的未来函数与事后重绘。**  
-> **面向缠论（Chan Theory）量化引擎的开源逐根截断回放（`bars[:k+1]`）基准测试与《缠中说禅 108 课》边界考卷。**
+> **ChanProof 开源实验室出品：面向通达信、TradingView 与 Python 策略的独立防重绘 / 未来函数体检工具。**  
+> **结合 `bars[:k+1]` 逐根截断回放与跨平台导出 CSV 快照比对，客观量化信号消失、历史回填、时间戳偏移、字段改写与因果倒序。**
 
 [English Documentation (README.md)](README.md) · [评测方法论](METHODOLOGY.md) · [免责声明](DISCLAIMER.md) · [官网评测页](https://chanproof.com/benchmarks?utm_source=github&utm_medium=readme_zh&utm_campaign=chanlun_bench&utm_content=subnav_benchmarks) · [主流引擎客观横评](https://chanproof.com/compare/chanlun-engines?utm_source=github&utm_medium=readme_zh&utm_campaign=chanlun_bench&utm_content=subnav_compare)
 
@@ -71,6 +71,44 @@ PYTHONPATH=src python -B -m chanlun_bench run --demo --output artifacts/demo_rep
 - `dataset_sha256`: `714d89e0eb42b50baef20227494aa7bd8d320db78e17b724a9752f4a32f997ff`
 - `scorecard_sha256`: `a632ce142a61bb693eeb823167c76de507c30f854ef7d3df50dd6a3b8c00634b`
 - `commitment_sha256`: `02ed9343953ee12cbfee0dcc5578bff4333f298d224d95578989e3542159974d`
+
+---
+
+## 跨平台 CSV 防重绘 / 未来函数体检（`chanlun-bench audit-csv`）
+
+自 `v0.2.0` 起，`chanlun-bench` 内置零第三方依赖的 CSV 快照差分体检模块，用于对比“早先导出快照”与“后续导出快照”在截止窗口内的一致性。支持：
+- **通达信（TDX）**：自动兼容 `utf-8-sig` / `utf-8` / `gb18030` / `gbk` 编码与 `日期` + `时间` 双列合并；
+- **TradingView**：自动识别 `Date/Time`、`Type`、`Signal`、`Price USD`、`Trade #` 等表头；
+- **Python 策略**：支持 `signal_id` 追踪跨时间戳偏移及 `confirm_ts` / `birth_ts` 因果顺序校验。
+
+```bash
+# 运行内置 3 组纯合成教学样本（通达信、TradingView、Python）
+chanlun-bench audit-csv --demo --output artifacts/csv_audit_demo
+
+# 体检你自己导出的前后两份 CSV（CI 场景可加 --strict-exit）
+chanlun-bench audit-csv \
+  --early path/to/early_snapshot.csv \
+  --late path/to/late_snapshot.csv \
+  --platform auto \
+  --output artifacts/csv_audit \
+  --strict-exit
+```
+
+可选参数：`--cutoff <ts>`、`--price-tol <float>`、`--ts-col`、`--kind-col`、`--price-col`、`--id-col`、`--confirm-ts-col`、`--salt-hex <64-hex>`。
+
+`chanlun-bench audit-csv --demo` 实测输出（纯合成教学 CSV）：
+
+| 样本名称 | 平台 | 状态 | 窗口内早/晚 | 未变 | 消失 | 回填 | 偏移 | 改写 | 因果倒序 | 窗外新增 | 综合重绘率 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `tdx_zig_repaint_demo` | `tdx` | `REPAINT_DETECTED` | `4/4` | `3` | `1` | `1` | `0` | `0` | `0` | `1` | `40.00%` |
+| `tradingview_pine_lookahead_demo` | `tradingview` | `REPAINT_DETECTED` | `4/5` | `3` | `0` | `1` | `0` | `1` | `0` | `1` | `40.00%` |
+| `python_causal_clean_demo` | `python` | `PASS` | `4/4` | `4` | `0` | `0` | `0` | `0` | `0` | `2` | `0.00%` |
+
+确定性哈希摘要（`--demo` 演示盐值）：
+- `scorecard_sha256`: `4fd4120cea790b2ab44ee03de623a33df75029d0ee6593aea25175377bd9e97d`
+- `commitment_sha256`: `7578f857d3f8263e0f15b45ecda73080e7b4814e55f21b10650b23a9042d3ed7`
+
+Python API 调用示例见 [`examples/csv_audit_quickstart.py`](examples/csv_audit_quickstart.py)。
 
 ---
 

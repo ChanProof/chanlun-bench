@@ -25,8 +25,8 @@
 
 [ChanProof · chanlun-bench](https://github.com/ChanProof/chanlun-bench) · [Provenance / 来源](https://github.com/ChanProof/chanlun-bench/blob/main/PROVENANCE.md) · MIT · Copyright (c) 2026 ChanProof Open Source Contributors
 
-> **Catch hidden look-ahead bias and silent chart repainting in any ChanLun (缠论 / Chan Theory) engine in 10 seconds.**  
-> **一行命令，10 秒抓出任意缠论量化引擎中隐蔽的未来函数与事后重绘。**
+> **Independent non-repainting and look-ahead bias audit for ChanLun (缠论 / Chan Theory) engines and exported signal CSVs across Tongdaxin (通达信), TradingView, and Python strategies — built by ChanProof.**  
+> **面向通达信、TradingView 与 Python 策略的独立防重绘 / 未来函数体检工具（`bars[:k+1]` 逐根回放 + 跨平台 CSV 快照比对）。**
 
 [中文文档 (README.zh-CN.md)](https://github.com/ChanProof/chanlun-bench/blob/main/README.zh-CN.md) · [Methodology](https://github.com/ChanProof/chanlun-bench/blob/main/METHODOLOGY.md) · [Disclaimer](https://github.com/ChanProof/chanlun-bench/blob/main/DISCLAIMER.md) · [Web Benchmarks Hub](https://chanproof.com/benchmarks?utm_source=github&utm_medium=readme&utm_campaign=chanlun_bench&utm_content=subnav_benchmarks) · [Engine Comparison](https://chanproof.com/compare/chanlun-engines?utm_source=github&utm_medium=readme&utm_campaign=chanlun_bench&utm_content=subnav_compare)
 
@@ -71,6 +71,41 @@ Exact deterministic digests from `chanlun-bench run --demo`:
 - `dataset_sha256`: `714d89e0eb42b50baef20227494aa7bd8d320db78e17b724a9752f4a32f997ff`
 - `scorecard_sha256`: `a632ce142a61bb693eeb823167c76de507c30f854ef7d3df50dd6a3b8c00634b`
 - `commitment_sha256` (`CHANPROOF_BLIND_COMMIT_V1`, demo salt): `02ed9343953ee12cbfee0dcc5578bff4333f298d224d95578989e3542159974d`
+
+---
+
+## Cross-Platform CSV Anti-Repaint Audit (`chanlun-bench audit-csv`)
+
+In `v0.2.0`, `chanlun-bench` adds a zero-dependency CSV snapshot diff engine for checking exported signals from **Tongdaxin (通达信)** (`utf-8` / `gb18030` / `gbk`, separate `日期`+`时间` columns), **TradingView** (`Date/Time`, `Type`, `Signal`, `Price USD`), and **Python** strategies (`timestamp`, `signal_id`, `kind`, `price`, `confirm_ts`).
+
+```bash
+# Run the three bundled synthetic teaching pairs (TDX, TradingView, Python)
+chanlun-bench audit-csv --demo --output artifacts/csv_audit_demo
+
+# Audit your own early vs. late CSV exports (use --strict-exit in CI)
+chanlun-bench audit-csv \
+  --early path/to/early_snapshot.csv \
+  --late path/to/late_snapshot.csv \
+  --platform auto \
+  --output artifacts/csv_audit \
+  --strict-exit
+```
+
+Optional overrides: `--cutoff <ts>`, `--price-tol <float>`, `--ts-col`, `--kind-col`, `--price-col`, `--id-col`, `--confirm-ts-col`, and `--salt-hex <64-hex>`.
+
+Real executed output from `chanlun-bench audit-csv --demo` (pure synthetic teaching CSVs):
+
+| Case | Platform | Status | Early/Late (Window) | Unchanged | Disappeared | Backfilled | Shifted | Mutated | Causal Violations | Post-Cutoff | Overall Repaint |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `tdx_zig_repaint_demo` | `tdx` | `REPAINT_DETECTED` | `4/4` | `3` | `1` | `1` | `0` | `0` | `0` | `1` | `40.00%` |
+| `tradingview_pine_lookahead_demo` | `tradingview` | `REPAINT_DETECTED` | `4/5` | `3` | `0` | `1` | `0` | `1` | `0` | `1` | `40.00%` |
+| `python_causal_clean_demo` | `python` | `PASS` | `4/4` | `4` | `0` | `0` | `0` | `0` | `0` | `2` | `0.00%` |
+
+Exact deterministic digests from `chanlun-bench audit-csv --demo`:
+- `scorecard_sha256`: `4fd4120cea790b2ab44ee03de623a33df75029d0ee6593aea25175377bd9e97d`
+- `commitment_sha256` (`CHANPROOF_BLIND_COMMIT_V1`, demo salt): `7578f857d3f8263e0f15b45ecda73080e7b4814e55f21b10650b23a9042d3ed7`
+
+See [`examples/csv_audit_quickstart.py`](https://github.com/ChanProof/chanlun-bench/blob/main/examples/csv_audit_quickstart.py) for programmatic usage.
 
 ---
 
