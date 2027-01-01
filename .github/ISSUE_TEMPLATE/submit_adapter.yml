@@ -1,0 +1,31 @@
+name: Submit a ChanLun Engine Adapter / 提交缠论引擎适配器
+description: Propose an optional local adapter or synthetic 108-lesson edge-case fixture for chanlun-bench.
+title: "[Adapter] "
+labels: ["adapter"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit an open-source ChanLun engine adapter or synthetic edge-case fixture!
+        Reminder: `chanlun-bench` never hardcodes third-party scores — adapters run locally with reproducible commands.
+  - type: input
+    id: engine
+    attributes:
+      label: Engine / Library Name & Repository URL
+      placeholder: e.g. owner/repo (https://github.com/...)
+    validations:
+      required: true
+  - type: input
+    id: install_cmd
+    attributes:
+      label: Local Install Command (Python 3.10+)
+      placeholder: e.g. pip install ...
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Signal Mapping & Notes (如何映射分型/笔/线段输出到 Signal)
+      placeholder: Describe how your parser maps OHLCV bars to causal signals and birth_k.
+    validations:
+      required: true

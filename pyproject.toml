@@ -45,6 +45,13 @@ chanpy = ["chan.py"]
 [project.scripts]
 chanlun-bench = "chanlun_bench.cli:main"
 
+[project.urls]
+Homepage = "https://chanproof.com/benchmarks"
+Repository = "https://github.com/ChanProof/chanlun-bench"
+CompareEngines = "https://chanproof.com/compare/chanlun-engines"
+Issues = "https://github.com/ChanProof/chanlun-bench/issues"
+Provenance = "https://github.com/ChanProof/chanlun-bench/blob/main/PROVENANCE.md"
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 
