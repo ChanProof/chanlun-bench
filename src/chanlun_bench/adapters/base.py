@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Adapter protocol and exception hierarchy for chanlun-bench."""
 
 from __future__ import annotations

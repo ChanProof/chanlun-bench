@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Deterministic synthetic OHLCV dataset generator for 108-lesson edge cases.
 
 Generates 40 pure-mathematics OHLCV fixtures (CLB-001 through CLB-040) across

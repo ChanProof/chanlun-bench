@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Optional adapter for `chan.py` (`Vespa314/chan.py`).
 
 This module contains zero hardcoded or fabricated benchmark scores. When `chan.py`

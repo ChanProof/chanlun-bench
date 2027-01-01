@@ -1,0 +1,28 @@
+{
+  "origin": "https://github.com/ChanProof/chanlun-bench",
+  "baseline_commit": "141ae0d4f61345611d950ebc6bca6a3155d29f4a",
+  "baseline_tree": "3e415c4c4b9bb2208f463873fad296e3d1509c72",
+  "license_sha256": "1dfe9cacd39b8acf009c401d2cbe93ab489036436d5f7262c40e428c58d4559d",
+  "releases": [
+    {
+      "assets": [
+        {
+          "digest": "sha256:a3f8261baa95af3b507fac464c56755f71cb75e836615bdfc1ca439ed59a0207",
+          "name": "chanlun_bench-0.1.0-py3-none-any.whl"
+        },
+        {
+          "digest": "sha256:a85494c6c845c4c23d85fd53788583d4dad970ee28d11129a6152506921f6712",
+          "name": "chanlun_bench-0.1.0.tar.gz"
+        },
+        {
+          "digest": "sha256:30bda0e9b69649e979f3807514f1edffb7379e3a8ab900b13a6bc926923c19e5",
+          "name": "SHA256SUMS.txt"
+        }
+      ],
+      "published_at": "2026-12-27T13:55:41Z",
+      "tag_name": "v0.1.0",
+      "commit": "6db75cb3431e59428276c5cf89b3c7266e734caa",
+      "tree": "61535cf52f3646b8f427aa410f48aff12a9b1a64"
+    }
+  ]
+}

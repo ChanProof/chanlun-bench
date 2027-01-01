@@ -1,5 +1,7 @@
 # chanlun-bench
 
+[ChanProof · chanlun-bench](https://github.com/ChanProof/chanlun-bench) · [Provenance / 来源](PROVENANCE.md) · MIT · Copyright (c) 2026 ChanProof Open Source Contributors
+
 **面向缠论（Chan Theory）量化引擎的开源逐根截断回放（`bars[:k+1]`）未来函数基准测试与《缠中说禅108课》边界用例套件。**
 
 [![CI](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml)

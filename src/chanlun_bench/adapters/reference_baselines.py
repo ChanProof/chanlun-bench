@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Built-in reference baselines for validating the causal replay harness.
 
 Two deliberately contrasting baselines are provided:

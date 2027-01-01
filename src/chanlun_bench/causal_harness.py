@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Bar-by-bar prefix truncation causal replay harness (`bars[:k+1]`)."""
 
 from __future__ import annotations

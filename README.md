@@ -1,5 +1,7 @@
 # chanlun-bench
 
+[ChanProof · chanlun-bench](https://github.com/ChanProof/chanlun-bench) · [Provenance / 来源](PROVENANCE.md) · MIT · Copyright (c) 2026 ChanProof Open Source Contributors
+
 **Open-source causal replay (`bars[:k+1]`) look-ahead bias benchmark & 108-lesson canon edge-case suite for ChanLun (Chan Theory) engines.**
 
 [![CI](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/ChanProof/chanlun-bench/actions/workflows/ci.yml)

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Report rendering: Markdown leaderboard, canonical JSON scorecard, blind-commit manifest."""
 
 from __future__ import annotations

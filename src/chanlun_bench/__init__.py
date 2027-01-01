@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """chanlun-bench: Causal replay look-ahead bias benchmark for ChanLun engines."""
 
 from chanlun_bench.canonical import (

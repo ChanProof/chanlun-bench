@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Typed data models for bars, causal signals, fixtures, and benchmark scorecards."""
 
 from __future__ import annotations

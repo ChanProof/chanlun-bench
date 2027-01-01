@@ -1,3 +1,6 @@
+# Copyright (c) 2026 ChanProof Open Source Contributors
+# SPDX-License-Identifier: MIT
+# Source: https://github.com/ChanProof/chanlun-bench
 """Canonical JSON serialization and CHANPROOF_BLIND_COMMIT_V1 hashing utilities.
 
 Canonical JSON rules:
