@@ -114,6 +114,10 @@ _DATETIME_FORMATS: tuple[str, ...] = (
     "%Y/%m/%d %H%M",
     "%Y-%m-%d %H%M%S",
     "%Y/%m/%d %H%M%S",
+    "%Y%m%d %H:%M:%S",
+    "%Y%m%d %H:%M",
+    "%Y%m%d %H%M%S",
+    "%Y%m%d %H%M",
 )
 
 

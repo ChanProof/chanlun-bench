@@ -2,6 +2,11 @@
 
 All notable changes to `chanlun-bench` are documented in this file.
 
+## [0.2.1] - 2027-01-01
+
+### Fixed
+- Added explicit `YYYYMMDD HH:MM[:SS]` and `YYYYMMDD HHMM[SS]` timestamp formats to `csv_audit._DATETIME_FORMATS` so Tongdaxin-style separated `日期,时间` exports parse identically on Python 3.10.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

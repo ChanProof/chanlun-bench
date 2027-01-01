@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chanlun-bench"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open-source causal replay (sub[:K+1]) look-ahead bias benchmark and 108-lesson canon edge-case suite for ChanLun (Chan Theory) engines."
 readme = "README.md"
 license = { file = "LICENSE" }
