@@ -1,0 +1,171 @@
+//@version=5
+// Copyright (c) 2026 ChanProof Open Source Contributors
+// SPDX-License-Identifier: MIT
+// Companion Pine Script v5 Non-Repainting L1 Fractal CSV Exporter for `chanlun-bench audit-csv`
+//
+// How to perform a T1 vs T2 Bar-Replay Anti-Repaint Audit in TradingView:
+//   1. Add this indicator to your chart and enter TradingView Bar Replay at an early cutoff bar T1.
+//   2. Click the chart menu -> "Export chart data..." (ISO time format) and save as `tv_early_t1.csv`,
+//      OR copy the `[CHANPROOF_CSV]` lines from Pine Logs into `tv_early_t1.csv`.
+//   3. Step forward 40+ bars to T2 in Bar Replay (or exit Bar Replay to full latest bars) and export
+//      again as `tv_late_t2.csv`.
+//   4. Audit locally with zero cloud upload:
+//        pip install chanlun-bench
+//        chanlun-bench audit-csv --early tv_early_t1.csv --late tv_late_t2.csv --platform tradingview --strict-exit
+//      Or drag both files into `docs/web/csv-inspector.html` / https://chanproof.com/benchmarks/csv-check.
+
+indicator("ChanProof Causal L1 Fractal CSV Exporter (Non-Repainting)", overlay=true, max_labels_count=500)
+
+// --- 1. Strictly Causal Higher-Timeframe Reference Pattern ---
+// ANTI-PATTERN (NEVER DO THIS):
+//   htfHighBad = request.security(syminfo.tickerid, "240", high, lookahead=barmerge.lookahead_on)
+//   ^ Leaks the unclosed future 4H high onto early intrabar timestamps!
+//
+// CAUSAL PATTERN: `high[1]` inside `request.security(..., lookahead=barmerge.lookahead_off)`
+// locks exclusively onto the most recently COMPLETED higher-timeframe bar.
+htfTf = input.timeframe("240", "Optional Confirmed HTF Filter")
+useHtfFilter = input.bool(false, "Require Confirmed HTF Envelope Check")
+emitLogCsvHeader = input.bool(true, "Emit CSV Header in Pine Logs on Bar 0")
+
+htfConfirmedHigh = request.security(syminfo.tickerid, htfTf, high[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+htfConfirmedLow  = request.security(syminfo.tickerid, htfTf, low[1],  gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+
+// --- 2. Sequential L1 K-Bar Inclusion State (Left-to-Right Causal Merge) ---
+// Lesson 62 & Lesson 65: merge adjacent bars when one bar's [low, high] contains the other's,
+// using the prior non-included bar's movement to fix upward ([max(L), max(H)]) vs downward ([min(L), min(H)]).
+var float prevMergedHigh = na
+var float prevMergedLow  = na
+var float currMergedHigh = na
+var float currMergedLow  = na
+var int   currPeakBarIdx = na
+var int   currPeakTime   = na
+var float currPeakPrice  = na
+var int   currLowBarIdx  = na
+var int   currLowTime    = na
+var float currLowPrice   = na
+var int   mergeDir       = 1
+
+// Rolling 3-merged-bar window (sealed only when a new non-included bar closes)
+var float m0H = na, var float m0L = na
+var float m1H = na, var float m1L = na, var int m1PeakTime = na, var float m1PeakPrice = na, var int m1LowTime = na, var float m1LowPrice = na
+var float m2H = na, var float m2L = na
+var int   emittedSeq = 0
+
+if bar_index == 0 and emitLogCsvHeader
+    log.info("Date/Time,Trade #,Signal,Price USD,confirm_ts")
+
+string exportedSignalKind = ""
+float  exportedSignalPrice = na
+
+// Only mutate confirmed structural state once the current bar is closed (`barstate.isconfirmed`).
+if barstate.isconfirmed
+    if na(currMergedHigh)
+        currMergedHigh := high
+        currMergedLow  := low
+        currPeakBarIdx := bar_index
+        currPeakTime   := time
+        currPeakPrice  := high
+        currLowBarIdx  := bar_index
+        currLowTime    := time
+        currLowPrice   := low
+    else
+        bool isIncluded = (high <= currMergedHigh and low >= currMergedLow) or (high >= currMergedHigh and low <= currMergedLow)
+        if isIncluded
+            if not na(prevMergedHigh)
+                mergeDir := currMergedHigh >= prevMergedHigh ? 1 : -1
+            if mergeDir >= 0
+                if high > currMergedHigh
+                    currPeakBarIdx := bar_index
+                    currPeakTime   := time
+                    currPeakPrice  := high
+                if low > currMergedLow
+                    currLowBarIdx  := bar_index
+                    currLowTime    := time
+                    currLowPrice   := low
+                currMergedHigh := math.max(currMergedHigh, high)
+                currMergedLow  := math.max(currMergedLow, low)
+            else
+                if high < currMergedHigh
+                    currPeakBarIdx := bar_index
+                    currPeakTime   := time
+                    currPeakPrice  := high
+                if low < currMergedLow
+                    currLowBarIdx  := bar_index
+                    currLowTime    := time
+                    currLowPrice   := low
+                currMergedHigh := math.min(currMergedHigh, high)
+                currMergedLow  := math.min(currMergedLow, low)
+        else
+            // `currMerged` is now permanently sealed against future inclusion cascades.
+            // Shift the sealed 3-merged-bar window: (m0, m1, m2) <= (m1, m2, currMerged)
+            m0H := m1H
+            m0L := m1L
+            m1H := m2H
+            m1L := m2L
+            m2H := currMergedHigh
+            m2L := currMergedLow
+
+            // Save previous m1 anchor bar index before shifting (m1 <= m2)
+            var int m2PeakBarIdx = na
+            var int m2LowBarIdx  = na
+            int activeM1PeakIdx  = m2PeakBarIdx
+            int activeM1LowIdx   = m2LowBarIdx
+
+            // Check if the newly sealed triple (m0, m1, m2) forms a Lesson 62 Top or Bottom Fractal
+            if not na(m0H) and not na(m1H) and not na(m2H)
+                bool isTop = m1H > m0H and m1H > m2H and m1L > m0L and m1L > m2L
+                bool isBot = m1L < m0L and m1L < m2L and m1H < m0H and m1H < m2H
+                bool htfOk = not useHtfFilter or (not na(htfConfirmedHigh) and not na(htfConfirmedLow))
+
+                if isTop and htfOk
+                    emittedSeq += 1
+                    exportedSignalKind  := "L1_FRACTAL_TOP"
+                    exportedSignalPrice := m1PeakPrice
+                    log.info(
+                        str.format(
+                            "{0},TV-TOP@{1},{2},{3,number,#.######},{4}",
+                            str.format_time(time_close, "yyyy-MM-dd HH:mm", "UTC"),
+                            activeM1PeakIdx,
+                            exportedSignalKind,
+                            exportedSignalPrice,
+                            str.format_time(time_close, "yyyy-MM-dd HH:mm", "UTC")
+                        )
+                    )
+                else if isBot and htfOk
+                    emittedSeq += 1
+                    exportedSignalKind  := "L1_FRACTAL_BOTTOM"
+                    exportedSignalPrice := m1LowPrice
+                    log.info(
+                        str.format(
+                            "{0},TV-BOT@{1},{2},{3,number,#.######},{4}",
+                            str.format_time(time_close, "yyyy-MM-dd HH:mm", "UTC"),
+                            activeM1LowIdx,
+                            exportedSignalKind,
+                            exportedSignalPrice,
+                            str.format_time(time_close, "yyyy-MM-dd HH:mm", "UTC")
+                        )
+                    )
+
+            m2PeakBarIdx := currPeakBarIdx
+            m2LowBarIdx  := currLowBarIdx
+
+            // Promote current bar into the new active merged bar and store m1 anchor metadata for next shift
+            m1PeakTime     := currPeakTime
+            m1PeakPrice    := currPeakPrice
+            m1LowTime      := currLowTime
+            m1LowPrice     := currLowPrice
+            prevMergedHigh := currMergedHigh
+            prevMergedLow  := currMergedLow
+            mergeDir       := high > currMergedHigh ? 1 : -1
+            currMergedHigh := high
+            currMergedLow  := low
+            currPeakBarIdx := bar_index
+            currPeakTime   := time
+            currPeakPrice  := high
+            currLowBarIdx  := bar_index
+            currLowTime    := time
+            currLowPrice   := low
+
+// Expose numeric Data Window columns for TradingView "Export chart data..." CSV
+plot(exportedSignalKind == "L1_FRACTAL_TOP" ? exportedSignalPrice : na, "Causal_L1_Top_Price", color=color.new(#D4A853, 0), style=plot.style_circles, linewidth=3)
+plot(exportedSignalKind == "L1_FRACTAL_BOTTOM" ? exportedSignalPrice : na, "Causal_L1_Bottom_Price", color=color.new(#22D3EE, 0), style=plot.style_circles, linewidth=3)

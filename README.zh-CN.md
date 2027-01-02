@@ -110,7 +110,18 @@ chanlun-bench audit-csv \
 
 Python API 调用示例见 [`examples/csv_audit_quickstart.py`](examples/csv_audit_quickstart.py)。
 
-> **不想装 Python？零安装离线网页版：** 直接用浏览器双击打开 [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html)，即可拖拽体检本地 CSV（100% 离线、零外部 CDN、零字节上传，支持 UTF-8 / GBK / GB18030 及中英双语切换）。
+> **不想装 Python？零安装离线网页版：** 直接用浏览器双击打开 [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html)，或访问 [`https://chanproof.com/benchmarks/csv-check`](https://chanproof.com/benchmarks/csv-check)，即可拖拽体检本地 CSV（100% 离线计算、零外部 CDN、零字节上传，支持 UTF-8 / GBK / GB18030 及中英双语切换）。
+
+### 五大平台双快照导出与 `sub[:K+1]` 因果体检接入套件（`T1` vs `T2`）
+
+不知道如何把自己平台上的指标导出成 `T1 / T2` 双快照做防重绘体检？[`examples/integrations/`](examples/integrations/) 提供了 **5 个 100% Python 标准库零依赖可运行脚本**（常规与 `python -O` 模式均一键跑通）：
+
+- **双语完整实操教程：** [中文五平台导出与防未来函数指南](docs/tutorials/02_五平台导出CSV与防未来函数实战指南_ZH.md) · [English 5-Platform Guide](docs/tutorials/01_Five_Platform_Anti_Repaint_Guide_EN.md)
+- **1. 通达信（GBK 导出转换 + `ZIG` 漂移 vs L1 因果分型）：** [`examples/integrations/01_tongdaxin_gbk_snapshot_exporter.py`](examples/integrations/01_tongdaxin_gbk_snapshot_exporter.py)
+- **2. TradingView（Pine v5 导出模板 + `lookahead_on` 排查）：** [`examples/integrations/02_tradingview_pine_exporter_and_audit.py`](examples/integrations/02_tradingview_pine_exporter_and_audit.py) + [`docs/tutorials/tradingview_non_repainting_exporter.pine`](docs/tutorials/tradingview_non_repainting_exporter.pine)
+- **3. Backtrader（免装 C 依赖 `self.lines` 逐根回放包装器）：** [`examples/integrations/03_backtrader_indicator_causal_wrapper.py`](examples/integrations/03_backtrader_indicator_causal_wrapper.py)
+- **4. Freqtrade（`populate_indicators` 整表未来函数一行截断体检）：** [`examples/integrations/04_freqtrade_populate_indicators_auditor.py`](examples/integrations/04_freqtrade_populate_indicators_auditor.py)
+- **5. Pandas 向量化研究（`center=True` / 前向关联 / 分型抢跑三合一检测）：** [`examples/integrations/05_pandas_vector_research_leak_auditor.py`](examples/integrations/05_pandas_vector_research_leak_auditor.py)
 
 ---
 

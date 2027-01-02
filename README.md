@@ -107,7 +107,18 @@ Exact deterministic digests from `chanlun-bench audit-csv --demo`:
 
 See [`examples/csv_audit_quickstart.py`](https://github.com/ChanProof/chanlun-bench/blob/main/examples/csv_audit_quickstart.py) for programmatic usage.
 
-> **No Python? Zero-Install Offline Browser Tool:** Open [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html) directly in any modern browser for 100% local drag-and-drop CSV anti-repaint inspection (zero external CDN, zero bytes uploaded, GBK/GB18030 + UTF-8, bilingual EN/ZH).
+> **No Python? Zero-Install Offline Browser Tool:** Open [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html) directly in any modern browser—or visit [`https://chanproof.com/benchmarks/csv-check`](https://chanproof.com/benchmarks/csv-check)—for 100% local drag-and-drop CSV anti-repaint inspection (zero external CDN, zero bytes uploaded, GBK/GB18030 + UTF-8, bilingual EN/ZH).
+
+### Five-Platform Dual-Snapshot Export & Integration Tutorials (`T1` vs `T2`)
+
+Need a ready-to-run exporter or causal audit harness for your own trading/research stack? Every script in [`examples/integrations/`](examples/integrations/) runs on **100% Python standard library** (normal and `python -O` modes):
+
+- **Full Bilingual Step-by-Step Guides:** [English 5-Platform Guide](docs/tutorials/01_Five_Platform_Anti_Repaint_Guide_EN.md) · [中文五平台实战指南](docs/tutorials/02_五平台导出CSV与防未来函数实战指南_ZH.md)
+- **Tongdaxin (通达信 GBK + `ZIG` vs Causal L1):** [`examples/integrations/01_tongdaxin_gbk_snapshot_exporter.py`](examples/integrations/01_tongdaxin_gbk_snapshot_exporter.py)
+- **TradingView (Pine Script v5 + `lookahead_on` Audit):** [`examples/integrations/02_tradingview_pine_exporter_and_audit.py`](examples/integrations/02_tradingview_pine_exporter_and_audit.py) + [`docs/tutorials/tradingview_non_repainting_exporter.pine`](docs/tutorials/tradingview_non_repainting_exporter.pine)
+- **Backtrader (`self.lines` Zero-Dependency Wrapper):** [`examples/integrations/03_backtrader_indicator_causal_wrapper.py`](examples/integrations/03_backtrader_indicator_causal_wrapper.py)
+- **Freqtrade (`populate_indicators` Truncation Auditor):** [`examples/integrations/04_freqtrade_populate_indicators_auditor.py`](examples/integrations/04_freqtrade_populate_indicators_auditor.py)
+- **Pandas / Vectorized Research (3-Class Leak Detector):** [`examples/integrations/05_pandas_vector_research_leak_auditor.py`](examples/integrations/05_pandas_vector_research_leak_auditor.py)
 
 ---
 
