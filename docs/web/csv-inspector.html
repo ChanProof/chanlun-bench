@@ -650,7 +650,7 @@
     /* Digest / Export Grid */
     .digest-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
       margin-top: 14px;
     }
@@ -673,6 +673,20 @@
       color: var(--cyan);
       word-break: break-all;
       line-height: 1.4;
+    }
+    .digest-sub {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      word-break: break-all;
+      margin-top: 4px;
+      line-height: 1.35;
+    }
+    .demo-suite-wrap {
+      margin-top: 10px;
+    }
+    .demo-suite-wrap .demo-btn {
+      width: 100%;
     }
 
     /* Neutral Platform Note */
@@ -780,6 +794,15 @@
           <span class="demo-desc" id="demoPyDesc">含 signal_id 与 confirm_ts：窗口内 4/4 完全锁定 + 2 条窗外正常新增。</span>
         </button>
       </div>
+      <div class="demo-suite-wrap">
+        <button type="button" class="demo-btn" id="btnDemoSuite" data-sample="__suite__">
+          <div class="demo-top">
+            <span class="demo-name" id="demoSuiteTitle">官方 3 套合成样例全量汇总 (chanlun-bench audit-csv --demo)</span>
+            <span class="demo-tag tag-cyan">CHANPROOF_BLIND_COMMIT_V1</span>
+          </div>
+          <span class="demo-desc" id="demoSuiteDesc">一次联测 TDX + TradingView + Python 三套样例，浏览器离线复现 v0.2.1 官方 Scorecard &amp; Blind Commit SHA-256。</span>
+        </button>
+      </div>
     </section>
 
     <!-- Input Panel -->
@@ -841,6 +864,10 @@
           <label for="priceTolInput" id="priceTolLabel">价格容差 price_tol</label>
           <input type="text" id="priceTolInput" value="1e-6" />
         </div>
+        <div class="field">
+          <label for="saltHexInput" id="saltHexLabel">盲提交盐值 salt_hex（可选 64 位 Hex）</label>
+          <input type="text" id="saltHexInput" placeholder="demo=00..01 / random 32B" spellcheck="false" />
+        </div>
       </div>
 
       <details class="advanced-cols">
@@ -873,6 +900,7 @@
         <button type="button" class="btn btn-primary" id="btnRunAudit">⚡ 立即运行防重绘体检</button>
         <button type="button" class="btn" id="btnClear">↺ 清空重置</button>
         <button type="button" class="btn btn-sm" id="btnExportJson" disabled>⬇ 导出 JSON 体检回执</button>
+        <button type="button" class="btn btn-sm" id="btnExportManifest" disabled>⬇ 导出 Blind Commit 清单</button>
         <button type="button" class="btn btn-sm" id="btnCopyCard" disabled>📋 复制群聊纯文本体检报告卡</button>
         <span class="status-toast" id="statusToast" role="status" aria-live="polite"></span>
       </div>
@@ -954,6 +982,11 @@
           <div class="digest-label" id="hashScorecardLabel">体检报告 Scorecard SHA-256</div>
           <div class="digest-hash" id="hashScorecard">-</div>
         </div>
+        <div class="digest-item">
+          <div class="digest-label" id="hashCommitmentLabel">盲提交 Commitment SHA-256 (CHANPROOF_BLIND_COMMIT_V1)</div>
+          <div class="digest-hash" id="hashCommitment">-</div>
+          <div class="digest-sub" id="hashSaltInfo">-</div>
+        </div>
       </div>
 
       <div class="edu-note" id="eduNote">
@@ -985,8 +1018,18 @@
     const CsvAuditCore = (() => {
       /* CSV_AUDIT_CORE_BEGIN */
 const CSV_AUDIT_SCORECARD_SCHEMA = "chanlun_bench_csv_audit_v1";
+const BLIND_COMMIT_DOMAIN = "CHANPROOF_BLIND_COMMIT_V1";
+const MANIFEST_SCHEMA = "CHANPROOF_BLIND_COMMIT_V1";
+const SALT_BYTE_LENGTH = 32;
+const DEMO_SALT_HEX = "00".repeat(31) + "01";
+
 const SUPPORTED_PLATFORMS = Object.freeze(["auto", "tdx", "tradingview", "python"]);
 const CANDIDATE_DELIMITERS = Object.freeze([",", "\t", ";"]);
+const DEMO_SAMPLE_ORDER = Object.freeze([
+  "tdx_zig_repaint_demo",
+  "tradingview_pine_lookahead_demo",
+  "python_causal_clean_demo",
+]);
 
 const TS_ALIASES = Object.freeze([
   "timestamp",
@@ -1053,9 +1096,11 @@ const SYMBOL_ALIASES = Object.freeze([
 ]);
 
 const DIGITS_ONLY_RE = /^\d+(?:\.\d+)?$/;
-const FLOAT_STRICT_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-const ISO_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:([Zz])|([+-])(\d{2}):?(\d{2})(?::(\d{2}))?)?)?$/;
+// Matches Python float() finite decimal syntax including PEP-515 underscores between digits.
+const PY_FLOAT_FINITE_RE =
+  /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
+const PY_FLOAT_NONFINITE_RE = /^[+-]?(?:inf(?:inity)?|nan)$/i;
+const NON_PRINTABLE_RE = /[\p{C}\p{Z}]/u;
 
 const EXPLICIT_DT_PATTERNS = Object.freeze([
   // %Y-%m-%d %H:%M:%S / %H:%M / date-only
@@ -1155,6 +1200,9 @@ const SHA256_K = new Uint32Array([
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
+
+const _F64_BUF = new ArrayBuffer(8);
+const _F64_VIEW = new DataView(_F64_BUF);
 
 function sha256HexFallback(bytes) {
   const len = bytes.length;
@@ -1259,26 +1307,195 @@ function cmpStr(a, b) {
   return ia < a.length ? 1 : ib < b.length ? -1 : 0;
 }
 
-function roundHalfToEven(value, decimals = 6) {
-  if (!Number.isFinite(value)) return value;
-  const factor = 10 ** decimals;
-  const scaled = value * factor;
-  const floor = Math.floor(scaled);
-  const diff = scaled - floor;
-  let rounded;
-  if (diff < 0.5 - 1e-12) {
-    rounded = floor;
-  } else if (diff > 0.5 + 1e-12) {
-    rounded = floor + 1;
-  } else {
-    rounded = Math.abs(floor % 2) === 0 ? floor : floor + 1;
+/**
+ * Exact IEEE-754 binary64 decomposition and rational half-to-even (banker's) rounding
+ * to `decimals` fractional decimal places, matching CPython's `_Py_dg_dtoa` / `round(x, decimals)`.
+ */
+function roundScaledBigInt(value, decimals = 6) {
+  _F64_VIEW.setFloat64(0, value, false);
+  const hi = _F64_VIEW.getUint32(0, false);
+  const lo = _F64_VIEW.getUint32(4, false);
+  const bits = (BigInt(hi) << 32n) | BigInt(lo);
+  const signBit = Number((bits >> 63n) & 1n);
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const fracBits = bits & 0xfffffffffffffn;
+
+  if (expBits === 0x7ff) {
+    throw new Error(`Cannot round non-finite float: ${String(value)}`);
   }
-  const result = rounded / factor;
-  return Object.is(result, -0) ? 0 : result;
+  if (expBits === 0 && fracBits === 0n) {
+    return { signBit, q: 0n };
+  }
+
+  let mantissa;
+  let binExp;
+  if (expBits === 0) {
+    mantissa = fracBits;
+    binExp = -1074; // 1 - 1023 - 52
+  } else {
+    mantissa = (1n << 52n) | fracBits;
+    binExp = expBits - 1075; // expBits - 1023 - 52
+  }
+
+  const p5 = 5n ** BigInt(decimals);
+  const shift = binExp + decimals;
+  let q;
+  if (shift >= 0) {
+    q = (mantissa * p5) << BigInt(shift);
+  } else {
+    const s = BigInt(-shift);
+    const num = mantissa * p5;
+    q = num >> s;
+    const rem = num & ((1n << s) - 1n);
+    const half = 1n << (s - 1n);
+    if (rem > half || (rem === half && (q & 1n) === 1n)) {
+      q += 1n;
+    }
+  }
+  return { signBit, q };
+}
+
+function fmtFixed(value, decimals = 6) {
+  if (!Number.isFinite(value)) {
+    throw new Error(`Cannot format non-finite float: ${String(value)}`);
+  }
+  const { signBit, q } = roundScaledBigInt(value, decimals);
+  const sign = signBit ? "-" : "";
+  if (decimals === 0) {
+    return sign + q.toString();
+  }
+  const digits = q.toString().padStart(decimals + 1, "0");
+  const cut = digits.length - decimals;
+  return `${sign}${digits.slice(0, cut)}.${digits.slice(cut)}`;
 }
 
 function fmt6(value) {
-  return roundHalfToEven(value, 6).toFixed(6);
+  return fmtFixed(value, 6);
+}
+
+function roundHalfToEven(value, decimals = 6) {
+  if (!Number.isFinite(value)) return value;
+  const decStr = fmtFixed(value, decimals);
+  const result = Number(decStr);
+  return Object.is(result, -0) ? 0 : result;
+}
+
+/**
+ * Extract shortest round-trip decimal significand digits and base-10 exponent from a finite non-zero JS Number.
+ */
+function decomposeShortestDecimal(absVal) {
+  const absStr = absVal.toString();
+  let digits;
+  let exp;
+  const eIdx = absStr.indexOf("e");
+  if (eIdx !== -1) {
+    const mant = absStr.slice(0, eIdx);
+    exp = Number(absStr.slice(eIdx + 1));
+    digits = mant.replace(".", "");
+  } else if (absStr.startsWith("0.")) {
+    const afterDot = absStr.slice(2);
+    let z = 0;
+    while (z < afterDot.length && afterDot[z] === "0") z += 1;
+    digits = afterDot.slice(z);
+    exp = -(z + 1);
+  } else {
+    const dotIdx = absStr.indexOf(".");
+    if (dotIdx === -1) {
+      digits = absStr;
+      exp = absStr.length - 1;
+    } else {
+      digits = absStr.slice(0, dotIdx) + absStr.slice(dotIdx + 1);
+      exp = dotIdx - 1;
+    }
+  }
+  digits = digits.replace(/0+$/, "") || "0";
+  return { digits, exp };
+}
+
+/**
+ * Exact replica of CPython `float.__repr__` / `json.dumps(float(v))` (including `.0` suffix on whole floats,
+ * `-0.0` sign preservation, and two-digit exponent scientific notation for `exp < -4` or `exp >= 16`).
+ */
+function pythonFloatRepr(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Non-finite float is forbidden: ${String(value)}`);
+  }
+  if (num === 0) {
+    return Object.is(num, -0) ? "-0.0" : "0.0";
+  }
+  const sign = num < 0 ? "-" : "";
+  const { digits, exp } = decomposeShortestDecimal(Math.abs(num));
+  if (exp < -4 || exp >= 16) {
+    const expSign = exp >= 0 ? "+" : "-";
+    const expStr = String(Math.abs(exp)).padStart(2, "0");
+    if (digits.length === 1) {
+      return `${sign}${digits}e${expSign}${expStr}`;
+    }
+    return `${sign}${digits[0]}.${digits.slice(1)}e${expSign}${expStr}`;
+  }
+  if (exp < 0) {
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  }
+  if (exp >= digits.length - 1) {
+    return `${sign}${digits}${"0".repeat(exp - digits.length + 1)}.0`;
+  }
+  return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
+}
+
+/**
+ * Exact replica of `chanlun_bench.canonical.canonical_json_dumps` number normalization:
+ * - Non-finite numbers rejected
+ * - `0.0` and `-0.0` serialize as `"0"`
+ * - Whole-number floats (`value.is_integer()`) serialize as exact arbitrary-precision integers
+ * - Fractional floats use CPython `float.__repr__` (`exp < -4` -> `1e-05` / `1e-06`, `-4 <= exp < 16` -> fixed)
+ */
+function formatCanonicalNumber(value) {
+  if (!Number.isFinite(value)) {
+    throw new Error(`Non-finite float is forbidden in canonical JSON: ${String(value)}`);
+  }
+  if (value === 0) {
+    return "0";
+  }
+  if (Number.isInteger(value)) {
+    return BigInt(value).toString();
+  }
+  return pythonFloatRepr(value);
+}
+
+/**
+ * Exact replica of CPython `repr(str)` (`!r` formatting) for signal kinds and IDs.
+ */
+function pyReprStr(input) {
+  const s = String(input);
+  const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
+  let out = quote;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === quote) {
+      out += "\\" + quote;
+    } else if (cp === 0x09) {
+      out += "\\t";
+    } else if (cp === 0x0a) {
+      out += "\\n";
+    } else if (cp === 0x0d) {
+      out += "\\r";
+    } else if (cp < 0x20 || cp === 0x7f || (cp !== 0x20 && NON_PRINTABLE_RE.test(ch))) {
+      if (cp <= 0xff) {
+        out += "\\x" + cp.toString(16).padStart(2, "0");
+      } else if (cp <= 0xffff) {
+        out += "\\u" + cp.toString(16).padStart(4, "0");
+      } else {
+        out += "\\U" + cp.toString(16).padStart(8, "0");
+      }
+    } else {
+      out += ch;
+    }
+  }
+  out += quote;
+  return out;
 }
 
 function stripLeadingBom(text) {
@@ -1310,15 +1527,175 @@ function validateUtcComponents(year, month, day, hour = 0, minute = 0, second = 
   );
 }
 
-function componentsToMicros(year, month, day, hour = 0, minute = 0, second = 0, micro = 0, offsetSeconds = 0) {
+const MIN_EPOCH_US = -62135596800000000n; // 0001-01-01T00:00:00Z
+const MAX_EPOCH_US = 253402300799999999n; // 9999-12-31T23:59:59.999999Z
+
+function componentsToMicros(year, month, day, hour = 0, minute = 0, second = 0, micro = 0, offsetMicros = 0n) {
   if (!validateUtcComponents(year, month, day, hour, minute, second)) {
     throw new Error(`Invalid calendar date/time: ${year}-${month}-${day} ${hour}:${minute}:${second}`);
   }
   const d = new Date(0);
   d.setUTCFullYear(year, month - 1, day);
   d.setUTCHours(hour, minute, second, 0);
-  const utcMs = BigInt(d.getTime()) - BigInt(offsetSeconds) * 1000n;
-  return utcMs * 1000n + BigInt(micro);
+  const offUs = typeof offsetMicros === "bigint" ? offsetMicros : BigInt(offsetMicros) * 1000000n;
+  const totalUs = BigInt(d.getTime()) * 1000n + BigInt(micro) - offUs;
+  if (totalUs < MIN_EPOCH_US || totalUs > MAX_EPOCH_US) {
+    throw new Error(`Timestamp out of range [0001..9999]: ${year}-${month}-${day}`);
+  }
+  return totalUs;
+}
+
+function isoWeekToYmd(isoYear, isoWeek, isoWeekday) {
+  if (isoYear < 1 || isoYear > 9999 || isoWeek < 1 || isoWeek > 53 || isoWeekday < 1 || isoWeekday > 7) {
+    return null;
+  }
+  const jan4 = new Date(0);
+  jan4.setUTCFullYear(isoYear, 0, 4);
+  jan4.setUTCHours(0, 0, 0, 0);
+  const jan4Dow = jan4.getUTCDay() || 7;
+  const w1MonMs = jan4.getTime() - (jan4Dow - 1) * 86400000;
+  const targetMs = w1MonMs + ((isoWeek - 1) * 7 + (isoWeekday - 1)) * 86400000;
+  const target = new Date(targetMs);
+  const targetDow = target.getUTCDay() || 7;
+  const thu = new Date(targetMs + (4 - targetDow) * 86400000);
+  const checkIsoYear = thu.getUTCFullYear();
+  const jan1 = new Date(0);
+  jan1.setUTCFullYear(checkIsoYear, 0, 1);
+  jan1.setUTCHours(0, 0, 0, 0);
+  const checkIsoWeek = Math.floor((thu.getTime() - jan1.getTime()) / 86400000 / 7) + 1;
+  const y = target.getUTCFullYear();
+  if (checkIsoYear !== isoYear || checkIsoWeek !== isoWeek || y < 1 || y > 9999) {
+    return null;
+  }
+  return {
+    year: y,
+    month: target.getUTCMonth() + 1,
+    day: target.getUTCDate(),
+  };
+}
+
+/**
+ * Mirrors Python 3.11+ `datetime.fromisoformat` (including compact `YYYYMMDDTHHMMSS`,
+ * ISO week dates, comma/dot fractional microseconds, and `[+-]HH[:MM[:SS[.ffffff]]]` offsets).
+ * Returns `null` when `raw` is not a valid ISO-8601 string so explicit strptime formats can run next.
+ */
+function tryParseIsoFormatToMicros(raw) {
+  const isoCandidate = /[Zz]$/.test(raw) ? `${raw.slice(0, -1)}+00:00` : raw;
+
+  let year;
+  let month;
+  let day;
+  let pos = 0;
+
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoCandidate);
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+    pos = 10;
+  } else if ((m = /^(\d{4})-W(\d{2})-([1-7])/.exec(isoCandidate))) {
+    const ymd = isoWeekToYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!ymd) return null;
+    year = ymd.year;
+    month = ymd.month;
+    day = ymd.day;
+    pos = 10;
+  } else if ((m = /^(\d{4})W(\d{2})([1-7])/.exec(isoCandidate))) {
+    const ymd = isoWeekToYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!ymd) return null;
+    year = ymd.year;
+    month = ymd.month;
+    day = ymd.day;
+    pos = 8;
+  } else if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(isoCandidate))) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+    pos = 8;
+  } else {
+    return null;
+  }
+
+  if (!validateUtcComponents(year, month, day)) {
+    return null;
+  }
+  if (pos === isoCandidate.length) {
+    try {
+      return componentsToMicros(year, month, day);
+    } catch {
+      return null;
+    }
+  }
+
+  // Python's fromisoformat accepts any single ASCII separator character between date and time.
+  const sepCode = isoCandidate.charCodeAt(pos);
+  if (sepCode > 0x7f) return null;
+  pos += 1;
+  if (pos >= isoCandidate.length) return null;
+
+  const rest = isoCandidate.slice(pos);
+  const hmMatch = /^(\d{2})/.exec(rest);
+  if (!hmMatch) return null;
+
+  const hour = Number(hmMatch[1]);
+  let minute = 0;
+  let second = 0;
+  let tPos = 2;
+
+  if (tPos < rest.length && rest[tPos] === ":") {
+    const extMatch = /^:(\d{2})(?::(\d{2}))?/.exec(rest.slice(tPos));
+    if (!extMatch) return null;
+    minute = Number(extMatch[1]);
+    tPos += 3;
+    if (extMatch[2] !== undefined) {
+      second = Number(extMatch[2]);
+      tPos += 3;
+    }
+  } else if (tPos < rest.length && rest[tPos] >= "0" && rest[tPos] <= "9") {
+    const basicMatch = /^(\d{2})(\d{2})?/.exec(rest.slice(tPos));
+    if (!basicMatch) return null;
+    minute = Number(basicMatch[1]);
+    tPos += 2;
+    if (basicMatch[2] !== undefined) {
+      second = Number(basicMatch[2]);
+      tPos += 2;
+    }
+  }
+
+  let micro = 0;
+  if (tPos < rest.length && (rest[tPos] === "." || rest[tPos] === ",")) {
+    const fracMatch = /^[.,](\d+)/.exec(rest.slice(tPos));
+    if (!fracMatch) return null;
+    const frac = fracMatch[1];
+    micro = Number(frac.padEnd(6, "0").slice(0, 6));
+    tPos += 1 + frac.length;
+  }
+
+  let offsetMicros = 0n;
+  const tzPart = rest.slice(tPos);
+  if (tzPart.length > 0) {
+    if (tzPart === "Z" || tzPart === "z") {
+      offsetMicros = 0n;
+    } else {
+      const tzExt = /^([+-])(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?$/.exec(tzPart);
+      const tzBasic = tzExt ? null : /^([+-])(\d{2})(\d{2})(?:(\d{2})(?:[.,](\d+))?)?$/.exec(tzPart);
+      const tm = tzExt || tzBasic;
+      if (!tm) return null;
+      const sign = tm[1] === "+" ? 1n : -1n;
+      const offH = Number(tm[2]);
+      const offM = tm[3] !== undefined ? Number(tm[3]) : 0;
+      const offS = tm[4] !== undefined ? Number(tm[4]) : 0;
+      const offMicro = tm[5] !== undefined ? Number(tm[5].padEnd(6, "0").slice(0, 6)) : 0;
+      if (offH > 23 || offM > 59 || offS > 59) return null;
+      offsetMicros = sign * (BigInt(offH * 3600 + offM * 60 + offS) * 1000000n + BigInt(offMicro));
+    }
+  }
+
+  try {
+    return componentsToMicros(year, month, day, hour, minute, second, micro, offsetMicros);
+  } catch {
+    return null;
+  }
 }
 
 function formatUtcIso(epochUs) {
@@ -1395,45 +1772,22 @@ function parseTimestampToMicros(value) {
     if (!hasDot) {
       micros = isMs ? BigInt(raw) * 1000n : BigInt(raw) * 1000000n;
     } else {
-      const scaled = isMs ? epochNum * 1000.0 : epochNum * 1e6;
-      if (!Number.isFinite(scaled)) {
+      const epochSec = isMs ? epochNum / 1000.0 : epochNum;
+      if (!Number.isFinite(epochSec)) {
         throw new Error(`Out-of-range epoch timestamp: ${JSON.stringify(value)}`);
       }
-      micros = BigInt(Math.round(scaled));
+      const { signBit, q } = roundScaledBigInt(epochSec, 6);
+      micros = signBit ? -q : q;
     }
-    const minUs = -62135596800000000n; // 0001-01-01T00:00:00Z
-    const maxUs = 253402300799999999n; // 9999-12-31T23:59:59.999999Z
-    if (micros < minUs || micros > maxUs) {
+    if (micros < MIN_EPOCH_US || micros > MAX_EPOCH_US) {
       throw new Error(`Out-of-range epoch timestamp: ${JSON.stringify(value)}`);
     }
     return micros;
   }
 
-  const isoMatch = ISO_RE.exec(raw);
-  if (isoMatch) {
-    const year = Number(isoMatch[1]);
-    const month = Number(isoMatch[2]);
-    const day = Number(isoMatch[3]);
-    const hour = isoMatch[4] ? Number(isoMatch[4]) : 0;
-    const minute = isoMatch[5] ? Number(isoMatch[5]) : 0;
-    const second = isoMatch[6] ? Number(isoMatch[6]) : 0;
-    let micro = 0;
-    if (isoMatch[7]) {
-      const frac = isoMatch[7];
-      micro = Number(frac.padEnd(6, "0").slice(0, 6));
-    }
-    let offsetSeconds = 0;
-    if (isoMatch[9]) {
-      const sign = isoMatch[9] === "+" ? 1 : -1;
-      const offH = Number(isoMatch[10]);
-      const offM = Number(isoMatch[11]);
-      const offS = isoMatch[12] ? Number(isoMatch[12]) : 0;
-      if (offH > 23 || offM > 59 || offS > 59) {
-        throw new Error(`Invalid timezone offset in timestamp: ${JSON.stringify(value)}`);
-      }
-      offsetSeconds = sign * (offH * 3600 + offM * 60 + offS);
-    }
-    return componentsToMicros(year, month, day, hour, minute, second, micro, offsetSeconds);
+  const isoMicros = tryParseIsoFormatToMicros(raw);
+  if (isoMicros !== null) {
+    return isoMicros;
   }
 
   for (let i = 0; i < EXPLICIT_DT_PATTERNS.length; i += 1) {
@@ -1445,7 +1799,11 @@ function parseTimestampToMicros(value) {
     const hour = m[4] ? Number(m[4]) : 0;
     const minute = m[5] ? Number(m[5]) : 0;
     const second = m[6] ? Number(m[6]) : 0;
-    return componentsToMicros(year, month, day, hour, minute, second);
+    try {
+      return componentsToMicros(year, month, day, hour, minute, second);
+    } catch {
+      continue;
+    }
   }
 
   throw new Error(
@@ -1659,15 +2017,20 @@ function parsePrice(rawValue, rowNumber, sourceLabel) {
   if (!cleaned) {
     throw new Error(`Empty price at row ${rowNumber} in ${sourceLabel}.`);
   }
-  if (!FLOAT_STRICT_RE.test(cleaned)) {
+  if (PY_FLOAT_NONFINITE_RE.test(cleaned)) {
     throw new Error(
-      `Invalid numeric price ${JSON.stringify(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+      `Non-finite price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
     );
   }
-  const price = Number(cleaned);
+  if (!PY_FLOAT_FINITE_RE.test(cleaned)) {
+    throw new Error(
+      `Invalid numeric price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+    );
+  }
+  const price = Number(cleaned.replace(/_/g, ""));
   if (!Number.isFinite(price)) {
     throw new Error(
-      `Non-finite price ${JSON.stringify(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+      `Non-finite price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
     );
   }
   return price;
@@ -1958,7 +2321,7 @@ function matchBySymbolTs(earlyRows, lateRows, priceTol, defects) {
       mutated += 1;
       const changes = [];
       if (normalizeKind(eRow.kind) !== normalizeKind(lRow.kind)) {
-        changes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+        changes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
       }
       if (!isPriceClose(eRow.price, lRow.price, priceTol)) {
         changes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
@@ -2136,7 +2499,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
         } else if (!sameTs) {
           shifted += 1;
           const notes = [`ts ${eRow.ts} -> ${lRow.ts}`];
-          if (!sameKind) notes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+          if (!sameKind) notes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
           if (!samePrice) notes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
           defects.push({
             defect_type: "timestamp_shift",
@@ -2152,7 +2515,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
         } else {
           mutated += 1;
           const notes = [];
-          if (!sameKind) notes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+          if (!sameKind) notes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
           if (!samePrice) notes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
           defects.push({
             defect_type: "mutated_signal",
@@ -2180,7 +2543,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
           late_kind: null,
           early_price: roundHalfToEven(eRow.price, 6),
           late_price: null,
-          details: `Signal '${sigId}' present in early snapshot disappeared in late snapshot.`,
+          details: `Signal ${pyReprStr(sigId)} present in early snapshot disappeared in late snapshot.`,
         });
       }
 
@@ -2196,7 +2559,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
           late_kind: lRow.kind,
           early_price: null,
           late_price: roundHalfToEven(lRow.price, 6),
-          details: `Signal '${sigId}' retroactively appeared inside cutoff window.`,
+          details: `Signal ${pyReprStr(sigId)} retroactively appeared inside cutoff window.`,
         });
       }
     }
@@ -2287,37 +2650,115 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
   };
 }
 
-function canonicalJsonValue(value) {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new Error(`Non-finite float is forbidden in canonical JSON: ${String(value)}`);
-    }
-    if (value === 0) return 0;
-    return value;
-  }
+function canonicalJsonString(value) {
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "boolean") return value ? "true" : "false";
+  if (t === "string") return JSON.stringify(value);
+  if (t === "bigint") return value.toString();
+  if (t === "number") return formatCanonicalNumber(value);
   if (Array.isArray(value)) {
-    return value.map(canonicalJsonValue);
+    const parts = new Array(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      parts[i] = canonicalJsonString(value[i]);
+    }
+    return `[${parts.join(",")}]`;
   }
-  if (typeof value === "object") {
-    const out = {};
+  if (t === "object") {
     const keys = Object.keys(value).sort(cmpStr);
+    const parts = new Array(keys.length);
     for (let i = 0; i < keys.length; i += 1) {
       const k = keys[i];
-      out[k] = canonicalJsonValue(value[k]);
+      parts[i] = `${JSON.stringify(k)}:${canonicalJsonString(value[k])}`;
     }
-    return out;
+    return `{${parts.join(",")}}`;
   }
-  throw new Error(`Unsupported type for canonical JSON serialization: ${typeof value}`);
+  throw new TypeError(`Unsupported type for canonical JSON serialization: ${t}`);
 }
 
-function canonicalJsonString(data) {
-  return JSON.stringify(canonicalJsonValue(data));
+function parseSaltHex(saltHex) {
+  if (typeof saltHex !== "string") {
+    throw new TypeError("Salt hex must be a string.");
+  }
+  const cleaned = saltHex.trim().toLowerCase();
+  if (cleaned.length !== SALT_BYTE_LENGTH * 2) {
+    throw new Error(
+      `Salt hex must be exactly ${SALT_BYTE_LENGTH * 2} hex chars (${SALT_BYTE_LENGTH} bytes), got ${cleaned.length} chars`
+    );
+  }
+  if (!/^[0-9a-f]{64}$/.test(cleaned)) {
+    throw new Error(`Invalid hexadecimal salt: ${JSON.stringify(saltHex)}`);
+  }
+  const saltBytes = new Uint8Array(SALT_BYTE_LENGTH);
+  for (let i = 0; i < SALT_BYTE_LENGTH; i += 1) {
+    saltBytes[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  }
+  return { saltHex: cleaned, saltBytes };
 }
 
-async function buildAuditScorecard(summary, mode = "browser_local") {
+function generateSaltHex() {
+  const buf = new Uint8Array(SALT_BYTE_LENGTH);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(buf);
+  } else {
+    throw new Error("Cryptographically secure random generator (crypto.getRandomValues) is unavailable.");
+  }
+  let hex = "";
+  for (let i = 0; i < buf.length; i += 1) {
+    hex += buf[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+async function computeBlindCommit(payload, saltHex = null) {
+  const actualHex =
+    saltHex !== null && saltHex !== undefined && String(saltHex).trim() !== ""
+      ? parseSaltHex(String(saltHex)).saltHex
+      : generateSaltHex();
+  const { saltBytes } = parseSaltHex(actualHex);
+  const enc = new TextEncoder();
+  const domainBytes = enc.encode(BLIND_COMMIT_DOMAIN);
+  const payloadBytes = enc.encode(canonicalJsonString(payload));
+  const payloadSha256 = await sha256Hex(payloadBytes);
+
+  const commitmentInput = new Uint8Array(domainBytes.length + saltBytes.length + payloadBytes.length);
+  commitmentInput.set(domainBytes, 0);
+  commitmentInput.set(saltBytes, domainBytes.length);
+  commitmentInput.set(payloadBytes, domainBytes.length + saltBytes.length);
+  const commitmentSha256 = await sha256Hex(commitmentInput);
+
+  return {
+    schema: BLIND_COMMIT_DOMAIN,
+    hash_algorithm: "SHA-256",
+    formula: 'SHA256("CHANPROOF_BLIND_COMMIT_V1" || 32-byte-salt || canonical_json(payload))',
+    salt_hex: actualHex,
+    payload_sha256: payloadSha256,
+    commitment_sha256: commitmentSha256,
+    canonical_payload_bytes: payloadBytes.length,
+  };
+}
+
+async function verifyBlindCommit(payload, saltHex, expectedCommitmentSha256) {
+  const { saltBytes } = parseSaltHex(saltHex);
+  const enc = new TextEncoder();
+  const domainBytes = enc.encode(BLIND_COMMIT_DOMAIN);
+  const payloadBytes = enc.encode(canonicalJsonString(payload));
+  const commitmentInput = new Uint8Array(domainBytes.length + saltBytes.length + payloadBytes.length);
+  commitmentInput.set(domainBytes, 0);
+  commitmentInput.set(saltBytes, domainBytes.length);
+  commitmentInput.set(payloadBytes, domainBytes.length + saltBytes.length);
+  const computed = await sha256Hex(commitmentInput);
+  const expected = String(expectedCommitmentSha256 || "").trim().toLowerCase();
+  if (computed.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computed.length; i += 1) {
+    diff |= computed.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function buildAuditScorecard(summaryOrSummaries, mode = "standard") {
+  const summaries = Array.isArray(summaryOrSummaries) ? summaryOrSummaries : [summaryOrSummaries];
   const unsigned = {
     schema: CSV_AUDIT_SCORECARD_SCHEMA,
     mode,
@@ -2327,13 +2768,63 @@ async function buildAuditScorecard(summary, mode = "browser_local") {
       synthetic_samples_only: mode === "demo",
       third_party_scores_fabricated: false,
     },
-    summary_count: 1,
-    summaries: [summary],
+    summary_count: summaries.length,
+    summaries,
   };
   const digest = await sha256Hex(new TextEncoder().encode(canonicalJsonString(unsigned)));
   return {
     ...unsigned,
     scorecard_sha256: digest,
+  };
+}
+
+async function buildAuditManifest(scorecard, options = {}) {
+  const opts = typeof options === "string" ? { mode: options } : options || {};
+  const mode = opts.mode !== undefined && opts.mode !== null ? opts.mode : scorecard.mode || "standard";
+  const explicitSalt =
+    opts.salt_hex !== undefined && opts.salt_hex !== null && String(opts.salt_hex).trim() !== ""
+      ? String(opts.salt_hex)
+      : null;
+
+  const compactPayload = {
+    schema: scorecard.schema,
+    mode: scorecard.mode,
+    governance: scorecard.governance,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    case_metrics: scorecard.summaries.map((item) => ({
+      case_name: item.case_name,
+      platform: item.platform,
+      early_csv_sha256: item.early_csv_sha256,
+      late_csv_sha256: item.late_csv_sha256,
+      cutoff_ts: item.cutoff_ts,
+      total_early_in_window: item.total_early_in_window,
+      total_late_in_window: item.total_late_in_window,
+      unchanged_signals: item.unchanged_signals,
+      disappeared_signals: item.disappeared_signals,
+      backfilled_signals: item.backfilled_signals,
+      shifted_signals: item.shifted_signals,
+      mutated_signals: item.mutated_signals,
+      causal_order_violations: item.causal_order_violations,
+      new_post_cutoff_signals: item.new_post_cutoff_signals,
+      overall_repaint_rate: item.overall_repaint_rate,
+      status: item.status,
+      passed: item.passed,
+    })),
+  };
+
+  const effectiveSalt = explicitSalt !== null ? explicitSalt : mode === "demo" ? DEMO_SALT_HEX : null;
+  const commitment = await computeBlindCommit(compactPayload, effectiveSalt);
+
+  return {
+    schema: MANIFEST_SCHEMA,
+    mode,
+    non_production_demo_salt: mode === "demo" && explicitSalt === null,
+    governance: {
+      LIVE_TRADING_APPROVED: "NO",
+      real_capital_trades: 0,
+    },
+    commitment,
+    payload: compactPayload,
   };
 }
 
@@ -2360,6 +2851,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
 
   const stem = (name) => String(name).replace(/\.[^.]+$/, "");
   const caseName = options.case_name || `${stem(earlyFile)}_vs_${stem(lateFile)}`;
+  const mode = options.mode || "standard";
 
   const summary = auditCsvRows(earlyParsed.rows, lateParsed.rows, {
     platform: resolvedPlatform,
@@ -2372,10 +2864,18 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     late_csv_sha256: lateParsed.csv_sha256,
   });
 
-  const scorecard = await buildAuditScorecard(summary, options.mode || "browser_local");
+  const scorecard = await buildAuditScorecard(summary, mode);
+  const manifest = await buildAuditManifest(scorecard, {
+    mode,
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+
   return {
     summary,
     scorecard,
+    manifest,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    commitment_sha256: manifest.commitment.commitment_sha256,
     early_meta: {
       file_name: earlyFile,
       encoding: earlyParsed.encoding,
@@ -2400,12 +2900,82 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     late_decoded_text: lateParsed.decoded_text,
   };
 }
+
+async function auditCsvBatch(pairs, options = {}) {
+  if (!Array.isArray(pairs) || pairs.length === 0) {
+    throw new Error("auditCsvBatch requires a non-empty array of snapshot pairs.");
+  }
+  const mode = options.mode || "standard";
+  const summaries = [];
+  const items = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    const pairSalt =
+      options.salt_hex !== undefined
+        ? options.salt_hex
+        : pair.salt_hex !== undefined
+          ? pair.salt_hex
+          : null;
+    const single = await auditCsvBuffers(pair.early_bytes, pair.late_bytes, {
+      ...pair,
+      mode,
+      salt_hex: pairSalt,
+    });
+    summaries.push(single.summary);
+    items.push(single);
+  }
+  const scorecard = await buildAuditScorecard(summaries, mode);
+  const manifest = await buildAuditManifest(scorecard, {
+    mode,
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+  return {
+    summaries,
+    scorecard,
+    manifest,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    commitment_sha256: manifest.commitment.commitment_sha256,
+    items,
+  };
+}
+
+async function runBundledDemoSuite(options = {}) {
+  const enc = new TextEncoder();
+  const pairs = DEMO_SAMPLE_ORDER.map((key) => {
+    const sample = DEMO_CSV_SAMPLES[key];
+    return {
+      case_name: sample.case_name,
+      platform: sample.platform,
+      early_file: sample.early_file,
+      late_file: sample.late_file,
+      early_bytes: enc.encode(sample.early_csv),
+      late_bytes: enc.encode(sample.late_csv),
+      cutoff_ts: options.cutoff_ts || null,
+      price_tol: options.price_tol !== undefined && options.price_tol !== null ? options.price_tol : 1e-6,
+    };
+  });
+  return auditCsvBatch(pairs, {
+    mode: options.mode || "demo",
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+}
 /* CSV_AUDIT_CORE_END */
       return {
         CSV_AUDIT_SCORECARD_SCHEMA,
+        BLIND_COMMIT_DOMAIN,
+        MANIFEST_SCHEMA,
+        SALT_BYTE_LENGTH,
+        DEMO_SALT_HEX,
         SUPPORTED_PLATFORMS,
+        DEMO_SAMPLE_ORDER,
         DEMO_CSV_SAMPLES,
         sha256Hex,
+        sha256HexFallback,
+        roundHalfToEven,
+        fmtFixed,
+        fmt6,
+        pythonFloatRepr,
+        pyReprStr,
         parseTimestampToMicros,
         formatUtcIso,
         decodeCsvBytes,
@@ -2415,7 +2985,14 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         parseCsvSignalsFromBytes,
         auditCsvRows,
         buildAuditScorecard,
+        buildAuditManifest,
+        computeBlindCommit,
+        verifyBlindCommit,
+        parseSaltHex,
+        generateSaltHex,
         auditCsvBuffers,
+        auditCsvBatch,
+        runBundledDemoSuite,
         canonicalJsonString,
       };
     })();
@@ -2434,6 +3011,8 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         demoTvDesc: "Date/Time 英文表头：检出 1 条同刻改价转向 + 1 条事后回填。",
         demoPyTitle: "Python 严格因果锁定样例",
         demoPyDesc: "含 signal_id 与 confirm_ts：窗口内 4/4 完全锁定 + 2 条窗外正常新增。",
+        demoSuiteTitle: "官方 3 套合成样例全量汇总 (chanlun-bench audit-csv --demo)",
+        demoSuiteDesc: "一次联测 TDX + TradingView + Python 三套样例，浏览器离线复现 v0.2.1 官方 Scorecard & Blind Commit SHA-256。",
         uploadSection: "上传或粘贴前后两份信号快照",
         encodingHint: "自动识别 UTF-8 / UTF-8 BOM / GBK / GB18030 · 自动识别 , / Tab / ;",
         earlyLabel: "Early 快照 A（早先导出）",
@@ -2443,10 +3022,12 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         platformLabel: "平台列名模板",
         cutoffLabel: "截止时间 Cutoff（可选，默认取 A 最大时间）",
         priceTolLabel: "价格容差 price_tol",
+        saltHexLabel: "盲提交盐值 salt_hex（可选 64 位 Hex）",
         advSummary: "高级：手动指定列名映射（留空则自动匹配别名）",
         runBtn: "⚡ 立即运行防重绘体检",
         clearBtn: "↺ 清空重置",
         exportBtn: "⬇ 导出 JSON 体检回执",
+        exportManifestBtn: "⬇ 导出 Blind Commit 清单",
         copyBtn: "📋 复制群聊纯文本体检报告卡",
         dashboardTitle: "可视化体检仪表卡",
         rateLabel: "综合重绘率 / Overall Repaint Rate",
@@ -2459,20 +3040,28 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         hashEarlyLabel: "Early 快照 A SHA-256 (WebCrypto)",
         hashLateLabel: "Late 快照 B SHA-256 (WebCrypto)",
         hashScorecardLabel: "体检报告 Scorecard SHA-256",
+        hashCommitmentLabel: "盲提交 Commitment SHA-256 (CHANPROOF_BLIND_COMMIT_V1)",
         eduNote:
           "中立工程说明：本工具仅比较前后两份 CSV 信号快照在截止窗口内的因果一致性，客观兼容通达信、TradingView、czsc、chan.py 及自定义 Python 策略导出格式。不同生态各有优势，本工具不对任何第三方项目作优劣排名或收益承诺。",
         footerCompliance:
           "MIT License · LIVE_TRADING_APPROVED = NO · real_capital_trades = 0 · 仅限软件工程验证与教学研究，非投资建议。",
         needBoth: "请先拖入或粘贴 Early 快照 A 与 Late 快照 B 两份 CSV 内容。",
         invalidTol: "price_tol 必须是非负有限数字（例如 1e-6 或 0.01）。",
+        invalidSalt: "salt_hex 必须是恰好 64 位十六进制字符串（32 字节），或留空自动处理。",
         verdictPassSub: "截止窗口内全部信号严格锁定，未检出消失、回填、漂移、改写或因果倒序。",
         verdictFailSub: "在截止窗口内检测到事后改写或因果异常，请核对下方逐行差异表。",
         verdictEmptySub: "截止窗口内 Early 快照行数为 0（空窗严格判为未通过，绝不误判为 PASS）。",
+        suiteVerdictSub: "官方 3 套合成样例汇总（1 套 PASS / 2 套 REPAINT DETECTED），密码学摘要与 CLI audit-csv --demo 100% 对齐。",
         cleanTable: "截止窗口内零缺陷，全部历史信号保持一致。",
         emptyTable: "Early 快照在截止窗口内没有有效信号记录（EMPTY_WINDOW）。",
         copiedOk: "已复制纯文本体检报告卡，可直接粘贴至群聊！",
         exportedOk: "已导出本地 JSON 体检回执。",
+        manifestExportedOk: "已导出 CHANPROOF_BLIND_COMMIT_V1 盲提交清单。",
         clearedOk: "已清空。",
+        saltDemoPrefix: "demo 固定盐",
+        saltCustomPrefix: "自定义盐",
+        saltRandomPrefix: "本地随机盐",
+        suiteHashMulti: "3 套合成样例聚合（详见导出 Scorecard summaries[].early_csv_sha256 / late_csv_sha256）",
         cols: ["异常类型", "时间戳 (UTC)", "Signal ID", "标的", "Early (早)", "Late (晚)", "差异说明"],
         defectNames: {
           disappeared_signal: "旧信号消失",
@@ -2517,6 +3106,8 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         demoTvDesc: "Date/Time headers: 1 same-bar mutation + 1 backfilled signal.",
         demoPyTitle: "Python Strict Causal Lock Sample",
         demoPyDesc: "With signal_id & confirm_ts: 4/4 locked in window + 2 normal post-cutoff signals.",
+        demoSuiteTitle: "Official 3-Sample Suite Aggregate (chanlun-bench audit-csv --demo)",
+        demoSuiteDesc: "Aggregate TDX + TradingView + Python synthetic pairs locally to reproduce the official v0.2.1 Scorecard & Blind Commit SHA-256.",
         uploadSection: "Drop or Paste Early & Late Signal Snapshots",
         encodingHint: "Auto-detects UTF-8 / UTF-8 BOM / GBK / GB18030 · Auto-detects , / Tab / ;",
         earlyLabel: "Early Snapshot A (earlier export)",
@@ -2526,10 +3117,12 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         platformLabel: "Platform Column Profile",
         cutoffLabel: "Cutoff Timestamp (optional; defaults to max Early ts)",
         priceTolLabel: "Price Tolerance (price_tol)",
+        saltHexLabel: "Blind Commit salt_hex (optional 64-char Hex)",
         advSummary: "Advanced: Explicit column name overrides (auto-matched if blank)",
         runBtn: "⚡ Run Anti-Repaint Audit",
         clearBtn: "↺ Clear & Reset",
         exportBtn: "⬇ Export JSON Receipt",
+        exportManifestBtn: "⬇ Export Blind Commit Manifest",
         copyBtn: "📋 Copy Plaintext Report Card",
         dashboardTitle: "Visual Audit Dashboard",
         rateLabel: "Overall Repaint Rate",
@@ -2542,20 +3135,28 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         hashEarlyLabel: "Early Snapshot A SHA-256 (WebCrypto)",
         hashLateLabel: "Late Snapshot B SHA-256 (WebCrypto)",
         hashScorecardLabel: "Audit Scorecard SHA-256",
+        hashCommitmentLabel: "Blind Commit SHA-256 (CHANPROOF_BLIND_COMMIT_V1)",
         eduNote:
           "Neutral engineering note: This tool only measures causal consistency between two CSV snapshots inside the cutoff window across Tongdaxin, TradingView, czsc, chan.py, and custom Python exports. Each ecosystem has its own strengths; no rankings or return claims are made.",
         footerCompliance:
           "MIT License · LIVE_TRADING_APPROVED = NO · real_capital_trades = 0 · Software engineering verification only; not financial advice.",
         needBoth: "Please drop or paste both Early Snapshot A and Late Snapshot B CSV contents.",
         invalidTol: "price_tol must be a finite non-negative number (e.g. 1e-6 or 0.01).",
+        invalidSalt: "salt_hex must be an exact 64-character hexadecimal string (32 bytes), or left blank.",
         verdictPassSub: "All window signals remained strictly locked with zero defects.",
         verdictFailSub: "Retroactive edits or causal-order violations detected inside the cutoff window.",
         verdictEmptySub: "Zero Early rows inside the cutoff window (fails closed; never misreported as PASS).",
+        suiteVerdictSub: "Aggregated 3 synthetic pairs (1 PASS / 2 REPAINT DETECTED); digests match CLI audit-csv --demo 100%.",
         cleanTable: "Zero defects detected inside the cutoff window.",
         emptyTable: "No Early snapshot signals found inside the cutoff window (EMPTY_WINDOW).",
         copiedOk: "Plaintext report card copied to clipboard!",
         exportedOk: "JSON audit receipt exported locally.",
+        manifestExportedOk: "CHANPROOF_BLIND_COMMIT_V1 manifest exported locally.",
         clearedOk: "Inputs cleared.",
+        saltDemoPrefix: "demo salt",
+        saltCustomPrefix: "custom salt",
+        saltRandomPrefix: "random salt",
+        suiteHashMulti: "Aggregated 3 synthetic pairs (see exported Scorecard summaries[].early_csv_sha256 / late_csv_sha256)",
         cols: ["Defect Type", "Timestamp (UTC)", "Signal ID", "Symbol", "Early", "Late", "Details"],
         defectNames: {
           disappeared_signal: "Disappeared",
@@ -2589,16 +3190,38 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       },
     };
 
+    const UI_FLOAT_RE =
+      /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
+
     const state = {
       lang: "zh",
       activeSample: null,
-      early: { fileName: "early.csv", rawBytes: null, decodedPreview: "" },
-      late: { fileName: "late.csv", rawBytes: null, decodedPreview: "" },
+      suiteMode: false,
+      early: { fileName: "early.csv", rawBytes: null, normalizedBaselineText: "", userEdited: false },
+      late: { fileName: "late.csv", rawBytes: null, normalizedBaselineText: "", userEdited: false },
       lastResult: null,
       toastTimer: null,
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function normalizeTextareaValue(str) {
+      return String(str === null || str === undefined ? "" : str).replace(/\r\n?/g, "\n");
+    }
+
+    function setSideBuffer(side, fileName, rawBytes, decodedText) {
+      const textEl = side === "early" ? $("textEarly") : $("textLate");
+      textEl.value = decodedText;
+      // Read back from textEl.value AFTER writing so browser HTML5 CRLF->LF normalization is captured,
+      // and explicitly normalize \r\n / \r -> \n so non-normalizing mock DOMs behave identically.
+      const normalizedBaselineText = normalizeTextareaValue(textEl.value);
+      state[side] = {
+        fileName: fileName || `${side}.csv`,
+        rawBytes: rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes),
+        normalizedBaselineText,
+        userEdited: false,
+      };
+    }
 
     function escapeHtml(str) {
       return String(str)
@@ -2678,6 +3301,8 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       $("demoTvDesc").textContent = t.demoTvDesc;
       $("demoPyTitle").textContent = t.demoPyTitle;
       $("demoPyDesc").textContent = t.demoPyDesc;
+      $("demoSuiteTitle").textContent = t.demoSuiteTitle;
+      $("demoSuiteDesc").textContent = t.demoSuiteDesc;
       $("uploadSectionTitle").textContent = t.uploadSection;
       $("encodingHint").textContent = t.encodingHint;
       $("earlyLabel").textContent = t.earlyLabel;
@@ -2689,10 +3314,12 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       $("platformLabel").textContent = t.platformLabel;
       $("cutoffLabel").textContent = t.cutoffLabel;
       $("priceTolLabel").textContent = t.priceTolLabel;
+      $("saltHexLabel").textContent = t.saltHexLabel;
       $("advSummary").textContent = t.advSummary;
       $("btnRunAudit").textContent = t.runBtn;
       $("btnClear").textContent = t.clearBtn;
       $("btnExportJson").textContent = t.exportBtn;
+      $("btnExportManifest").textContent = t.exportManifestBtn;
       $("btnCopyCard").textContent = t.copyBtn;
       $("dashboardTitle").textContent = t.dashboardTitle;
       $("rateLabel").textContent = t.rateLabel;
@@ -2705,6 +3332,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       $("hashEarlyLabel").textContent = t.hashEarlyLabel;
       $("hashLateLabel").textContent = t.hashLateLabel;
       $("hashScorecardLabel").textContent = t.hashScorecardLabel;
+      $("hashCommitmentLabel").textContent = t.hashCommitmentLabel;
       $("eduNote").textContent = t.eduNote;
       $("footerCompliance").textContent = t.footerCompliance;
 
@@ -2721,7 +3349,11 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       const slot = state[side];
       const textEl = side === "early" ? $("textEarly") : $("textLate");
       const currentText = textEl.value;
-      if (slot.rawBytes && currentText === slot.decodedPreview) {
+      if (
+        slot.rawBytes &&
+        !slot.userEdited &&
+        normalizeTextareaValue(currentText) === slot.normalizedBaselineText
+      ) {
         return { bytes: slot.rawBytes, fileName: slot.fileName };
       }
       const enc = new TextEncoder();
@@ -2737,12 +3369,9 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
           const buf = evt.target.result;
           const bytes = new Uint8Array(buf);
           const decoded = CsvAuditCore.decodeCsvBytes(bytes, file.name);
-          state[side].fileName = file.name;
-          state[side].rawBytes = bytes;
-          state[side].decodedPreview = decoded.text;
-          const textEl = side === "early" ? $("textEarly") : $("textLate");
-          textEl.value = decoded.text;
+          setSideBuffer(side, file.name, bytes, decoded.text);
           state.activeSample = null;
+          state.suiteMode = false;
           updateDemoActiveButtons();
           const sha = await CsvAuditCore.sha256Hex(bytes);
           renderMetaLine(side === "early" ? "metaEarly" : "metaLate", {
@@ -2799,7 +3428,8 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
 
     function updateDemoActiveButtons() {
       document.querySelectorAll(".demo-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.sample === state.activeSample);
+        const targetKey = state.suiteMode ? "__suite__" : state.activeSample;
+        btn.classList.toggle("active", btn.dataset.sample === targetKey);
       });
     }
 
@@ -2815,6 +3445,88 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       return `${kind}${priceText}`;
     }
 
+    function parseUiPriceTol() {
+      const rawTol = $("priceTolInput").value.trim();
+      if (rawTol === "") return 1e-6;
+      if (!UI_FLOAT_RE.test(rawTol)) return NaN;
+      const val = Number(rawTol.replace(/_/g, ""));
+      return val >= 0 && Number.isFinite(val) ? val : NaN;
+    }
+
+    function parseUiSaltHex() {
+      const rawSalt = $("saltHexInput").value.trim();
+      if (rawSalt === "") return { ok: true, saltHex: null, isCustom: false };
+      try {
+        const parsed = CsvAuditCore.parseSaltHex(rawSalt);
+        return { ok: true, saltHex: parsed.saltHex, isCustom: true };
+      } catch {
+        return { ok: false, saltHex: null, isCustom: true };
+      }
+    }
+
+    function buildDisplaySummaryFromSuite(suiteResult) {
+      const sums = suiteResult.summaries;
+      const totalEarly = sums.reduce((a, x) => a + x.total_early_in_window, 0);
+      const totalLate = sums.reduce((a, x) => a + x.total_late_in_window, 0);
+      const unchanged = sums.reduce((a, x) => a + x.unchanged_signals, 0);
+      const disappeared = sums.reduce((a, x) => a + x.disappeared_signals, 0);
+      const backfilled = sums.reduce((a, x) => a + x.backfilled_signals, 0);
+      const shifted = sums.reduce((a, x) => a + x.shifted_signals, 0);
+      const mutated = sums.reduce((a, x) => a + x.mutated_signals, 0);
+      const causal = sums.reduce((a, x) => a + x.causal_order_violations, 0);
+      const post = sums.reduce((a, x) => a + x.new_post_cutoff_signals, 0);
+      const defectTotal = disappeared + backfilled + shifted + mutated + causal;
+      const denom = Math.max(totalEarly + backfilled, totalLate, 1);
+      const overallRate = CsvAuditCore.roundHalfToEven(Math.min(1.0, defectTotal / denom), 6);
+      const mergedDefects = [];
+      for (let i = 0; i < sums.length; i += 1) {
+        const cs = sums[i];
+        for (let j = 0; j < cs.defects.length; j += 1) {
+          const d = cs.defects[j];
+          mergedDefects.push({
+            ...d,
+            details: `[${cs.case_name}] ${d.details}`,
+          });
+        }
+      }
+      return {
+        is_suite: true,
+        summary: {
+          case_name: "audit_csv_demo_suite (3 pairs)",
+          platform: "tdx+tradingview+python",
+          early_file: "3 bundled early CSVs",
+          late_file: "3 bundled late CSVs",
+          early_csv_sha256: "",
+          late_csv_sha256: "",
+          cutoff_ts: sums.map((x) => x.cutoff_ts).join(" | "),
+          price_tol: sums[0] ? sums[0].price_tol : 1e-6,
+          total_early_in_window: totalEarly,
+          total_late_in_window: totalLate,
+          unchanged_signals: unchanged,
+          disappeared_signals: disappeared,
+          backfilled_signals: backfilled,
+          shifted_signals: shifted,
+          mutated_signals: mutated,
+          causal_order_violations: causal,
+          new_post_cutoff_signals: post,
+          disappeared_rate: totalEarly > 0 ? CsvAuditCore.roundHalfToEven(disappeared / totalEarly, 6) : 0,
+          backfill_rate: totalLate > 0 ? CsvAuditCore.roundHalfToEven(backfilled / totalLate, 6) : 0,
+          shift_rate: totalEarly > 0 ? CsvAuditCore.roundHalfToEven(shifted / totalEarly, 6) : 0,
+          mutation_rate: totalEarly > 0 ? CsvAuditCore.roundHalfToEven(mutated / totalEarly, 6) : 0,
+          overall_repaint_rate: overallRate,
+          status: defectTotal === 0 ? "PASS" : "REPAINT_DETECTED",
+          passed: defectTotal === 0,
+          defects: mergedDefects,
+        },
+        scorecard: suiteResult.scorecard,
+        manifest: suiteResult.manifest,
+        scorecard_sha256: suiteResult.scorecard_sha256,
+        commitment_sha256: suiteResult.commitment_sha256,
+        early_meta: suiteResult.items[0].early_meta,
+        late_meta: suiteResult.items[0].late_meta,
+      };
+    }
+
     function renderResult(result) {
       const t = I18N[state.lang];
       const s = result.summary;
@@ -2828,11 +3540,11 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       if (s.status === "PASS") {
         vCard.classList.add("status-pass");
         $("verdictBadge").textContent = `✓ ${t.badgeText.PASS}`;
-        $("verdictSub").textContent = t.verdictPassSub;
+        $("verdictSub").textContent = result.is_suite ? t.suiteVerdictSub : t.verdictPassSub;
       } else if (s.status === "REPAINT_DETECTED") {
         vCard.classList.add("status-fail");
         $("verdictBadge").textContent = `✕ ${t.badgeText.REPAINT_DETECTED}`;
-        $("verdictSub").textContent = t.verdictFailSub;
+        $("verdictSub").textContent = result.is_suite ? t.suiteVerdictSub : t.verdictFailSub;
       } else {
         vCard.classList.add("status-empty");
         $("verdictBadge").textContent = `⚠ ${t.badgeText.EMPTY_WINDOW}`;
@@ -2883,7 +3595,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         `${ml.causal}: <b style="color:${s.causal_order_violations > 0 ? "var(--red)" : "var(--green)"}">${s.causal_order_violations}</b>`,
         `${ml.post}: <b>${s.new_post_cutoff_signals}</b>`,
         `${ml.cutoff}: <b>${escapeHtml(s.cutoff_ts || "-")}</b>`,
-        `${ml.tol}: <b>${escapeHtml(String(s.price_tol))}</b>`,
+        `${ml.tol}: <b>${escapeHtml(CsvAuditCore.canonicalJsonString(s.price_tol))}</b>`,
       ]
         .map((item) => `<span>${item}</span>`)
         .join("");
@@ -2917,17 +3629,63 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         wrap.innerHTML = `<table><thead><tr>${thead}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
       }
 
-      $("hashEarly").textContent = s.early_csv_sha256 || "-";
-      $("hashLate").textContent = s.late_csv_sha256 || "-";
+      $("hashEarly").textContent = result.is_suite ? t.suiteHashMulti : s.early_csv_sha256 || "-";
+      $("hashLate").textContent = result.is_suite ? t.suiteHashMulti : s.late_csv_sha256 || "-";
       $("hashScorecard").textContent = result.scorecard.scorecard_sha256 || "-";
+      $("hashCommitment").textContent =
+        (result.manifest && result.manifest.commitment && result.manifest.commitment.commitment_sha256) || "-";
+
+      if (result.manifest && result.manifest.commitment) {
+        const usedSalt = result.manifest.commitment.salt_hex;
+        const saltPrefix = result.manifest.non_production_demo_salt
+          ? t.saltDemoPrefix
+          : $("saltHexInput").value.trim()
+            ? t.saltCustomPrefix
+            : t.saltRandomPrefix;
+        $("hashSaltInfo").textContent = `${saltPrefix} (salt_hex): ${usedSalt}`;
+      } else {
+        $("hashSaltInfo").textContent = "-";
+      }
 
       $("btnExportJson").disabled = false;
+      $("btnExportManifest").disabled = false;
       $("btnCopyCard").disabled = false;
     }
 
     async function runAudit(overrideMode = null) {
       showError("");
       const t = I18N[state.lang];
+
+      const priceTol = parseUiPriceTol();
+      if (!Number.isFinite(priceTol) || priceTol < 0) {
+        showError(t.invalidTol);
+        return;
+      }
+
+      const saltCheck = parseUiSaltHex();
+      if (!saltCheck.ok) {
+        showError(t.invalidSalt);
+        return;
+      }
+
+      if (state.suiteMode && overrideMode !== "standard") {
+        try {
+          const cutoffVal = $("cutoffInput").value.trim() || null;
+          const suiteRes = await CsvAuditCore.runBundledDemoSuite({
+            cutoff_ts: cutoffVal,
+            price_tol: priceTol,
+            salt_hex: saltCheck.saltHex,
+            mode: "demo",
+          });
+          const displayResult = buildDisplaySummaryFromSuite(suiteRes);
+          state.lastResult = displayResult;
+          renderResult(displayResult);
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        }
+        return;
+      }
+
       const earlyText = $("textEarly").value;
       const lateText = $("textLate").value;
       if (!earlyText.trim() || !lateText.trim()) {
@@ -2935,17 +3693,10 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         return;
       }
 
-      const rawTol = $("priceTolInput").value.trim();
-      const priceTol = rawTol === "" ? 1e-6 : Number(rawTol);
-      if (!Number.isFinite(priceTol) || priceTol < 0) {
-        showError(t.invalidTol);
-        return;
-      }
-
       const earlySrc = getSideBytes("early");
       const lateSrc = getSideBytes("late");
       const cutoffVal = $("cutoffInput").value.trim() || null;
-      const mode = overrideMode || (state.activeSample ? "demo" : "browser_local");
+      const mode = overrideMode || (state.activeSample ? "demo" : "standard");
       const caseName = state.activeSample || null;
 
       try {
@@ -2962,6 +3713,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
           confirm_ts_col: $("colConfirm").value.trim() || null,
           case_name: caseName,
           mode,
+          salt_hex: saltCheck.saltHex,
         });
         state.lastResult = result;
         renderResult(result);
@@ -2975,21 +3727,33 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       if (!sample) return;
       showError("");
       state.activeSample = sampleKey;
+      state.suiteMode = false;
       updateDemoActiveButtons();
 
       const enc = new TextEncoder();
-      state.early = {
-        fileName: sample.early_file,
-        rawBytes: enc.encode(sample.early_csv),
-        decodedPreview: sample.early_csv,
-      };
-      state.late = {
-        fileName: sample.late_file,
-        rawBytes: enc.encode(sample.late_csv),
-        decodedPreview: sample.late_csv,
-      };
-      $("textEarly").value = sample.early_csv;
-      $("textLate").value = sample.late_csv;
+      setSideBuffer("early", sample.early_file, enc.encode(sample.early_csv), sample.early_csv);
+      setSideBuffer("late", sample.late_file, enc.encode(sample.late_csv), sample.late_csv);
+      $("platformSelect").value = "auto";
+      $("cutoffInput").value = "";
+      $("priceTolInput").value = "1e-6";
+      $("colTs").value = "";
+      $("colKind").value = "";
+      $("colPrice").value = "";
+      $("colId").value = "";
+      $("colConfirm").value = "";
+      await runAudit("demo");
+    }
+
+    async function loadDemoSuite() {
+      showError("");
+      state.activeSample = null;
+      state.suiteMode = true;
+      updateDemoActiveButtons();
+
+      const first = CsvAuditCore.DEMO_CSV_SAMPLES.tdx_zig_repaint_demo;
+      const enc = new TextEncoder();
+      setSideBuffer("early", first.early_file, enc.encode(first.early_csv), first.early_csv);
+      setSideBuffer("late", first.late_file, enc.encode(first.late_csv), first.late_csv);
       $("platformSelect").value = "auto";
       $("cutoffInput").value = "";
       $("priceTolInput").value = "1e-6";
@@ -3005,6 +3769,11 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       const s = result.summary;
       const isZh = state.lang === "zh";
       const badge = s.status === "PASS" ? "PASS" : s.status === "EMPTY_WINDOW" ? "EMPTY WINDOW" : "REPAINT DETECTED";
+      const scSha = result.scorecard && result.scorecard.scorecard_sha256 ? result.scorecard.scorecard_sha256 : "-";
+      const cmSha =
+        result.manifest && result.manifest.commitment && result.manifest.commitment.commitment_sha256
+          ? result.manifest.commitment.commitment_sha256
+          : "-";
       if (isZh) {
         return [
           `【ChanProof CSV 防重绘体检报告卡】`,
@@ -3012,8 +3781,8 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
           `样例/任务：${s.case_name}（平台：${s.platform}）`,
           `窗口内早/晚：${s.total_early_in_window}/${s.total_late_in_window} ｜ Cutoff：${s.cutoff_ts || "-"}`,
           `未变：${s.unchanged_signals} · 消失：${s.disappeared_signals} · 回填：${s.backfilled_signals} · 漂移：${s.shifted_signals} · 改写：${s.mutated_signals} · 因果倒序：${s.causal_order_violations} · 窗外新增：${s.new_post_cutoff_signals}`,
-          `Early SHA-256：${s.early_csv_sha256.slice(0, 16)}…`,
-          `Late  SHA-256：${s.late_csv_sha256.slice(0, 16)}…`,
+          `Scorecard SHA-256：${scSha.slice(0, 16)}…`,
+          `BlindCommit SHA-256：${cmSha.slice(0, 16)}…`,
           `100% 本地浏览器离线计算（零字节上传）`,
           `开源 CLI：pip install chanlun-bench ｜ 学习：https://chanproof.com/learn`,
           `声明：LIVE_TRADING_APPROVED = NO · real_capital_trades = 0 · 非投资建议`,
@@ -3025,28 +3794,46 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
         `Case: ${s.case_name} (platform: ${s.platform})`,
         `Window Early/Late: ${s.total_early_in_window}/${s.total_late_in_window} | Cutoff: ${s.cutoff_ts || "-"}`,
         `Unchanged: ${s.unchanged_signals} · Disappeared: ${s.disappeared_signals} · Backfilled: ${s.backfilled_signals} · Shifted: ${s.shifted_signals} · Mutated: ${s.mutated_signals} · Causal: ${s.causal_order_violations} · Post-Cutoff: ${s.new_post_cutoff_signals}`,
-        `Early SHA-256: ${s.early_csv_sha256.slice(0, 16)}...`,
-        `Late  SHA-256: ${s.late_csv_sha256.slice(0, 16)}...`,
+        `Scorecard SHA-256: ${scSha.slice(0, 16)}...`,
+        `BlindCommit SHA-256: ${cmSha.slice(0, 16)}...`,
         `100% Local Browser Computation (Zero Bytes Uploaded)`,
         `CLI: pip install chanlun-bench | Learn: https://chanproof.com/learn`,
         `LIVE_TRADING_APPROVED = NO · real_capital_trades = 0 · Not financial advice`,
       ].join("\n");
     }
 
-    function exportJsonReceipt() {
-      if (!state.lastResult) return;
-      const jsonText = JSON.stringify(state.lastResult.scorecard, null, 2) + "\n";
+    function downloadJsonDocument(docObj, filename, toastMsg) {
+      const jsonText = JSON.stringify(docObj, null, 2) + "\n";
       const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const safeCase = String(state.lastResult.summary.case_name || "audit").replace(/[^a-zA-Z0-9._-]+/g, "_");
-      a.download = `chanlun_bench_csv_audit_${safeCase}.json`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setToast(I18N[state.lang].exportedOk);
+      setToast(toastMsg);
+    }
+
+    function exportJsonReceipt() {
+      if (!state.lastResult) return;
+      const safeCase = String(state.lastResult.summary.case_name || "audit").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      downloadJsonDocument(
+        state.lastResult.scorecard,
+        `chanlun_bench_csv_audit_${safeCase}.json`,
+        I18N[state.lang].exportedOk
+      );
+    }
+
+    function exportManifestReceipt() {
+      if (!state.lastResult || !state.lastResult.manifest) return;
+      const safeCase = String(state.lastResult.summary.case_name || "audit").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      downloadJsonDocument(
+        state.lastResult.manifest,
+        `blind_commit_manifest_${safeCase}.json`,
+        I18N[state.lang].manifestExportedOk
+      );
     }
 
     async function copyReportCard() {
@@ -3074,13 +3861,15 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     function clearAll() {
       showError("");
       state.activeSample = null;
-      state.early = { fileName: "early.csv", rawBytes: null, decodedPreview: "" };
-      state.late = { fileName: "late.csv", rawBytes: null, decodedPreview: "" };
+      state.suiteMode = false;
+      state.early = { fileName: "early.csv", rawBytes: null, normalizedBaselineText: "", userEdited: false };
+      state.late = { fileName: "late.csv", rawBytes: null, normalizedBaselineText: "", userEdited: false };
       state.lastResult = null;
       $("textEarly").value = "";
       $("textLate").value = "";
       $("cutoffInput").value = "";
       $("priceTolInput").value = "1e-6";
+      $("saltHexInput").value = "";
       $("platformSelect").value = "auto";
       $("colTs").value = "";
       $("colKind").value = "";
@@ -3091,6 +3880,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       renderMetaLine("metaLate", null);
       updateDemoActiveButtons();
       $("btnExportJson").disabled = true;
+      $("btnExportManifest").disabled = true;
       $("btnCopyCard").disabled = true;
       $("caseTag").textContent = "chanlun_bench_csv_audit_v1";
       $("verdictCard").classList.remove("status-pass", "status-fail");
@@ -3117,7 +3907,21 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
       $("hashEarly").textContent = "-";
       $("hashLate").textContent = "-";
       $("hashScorecard").textContent = "-";
+      $("hashCommitment").textContent = "-";
+      $("hashSaltInfo").textContent = "-";
       setToast(I18N[state.lang].clearedOk);
+    }
+
+    function handleTextareaInput(side) {
+      const textEl = side === "early" ? $("textEarly") : $("textLate");
+      const currentNorm = normalizeTextareaValue(textEl.value);
+      if (currentNorm !== state[side].normalizedBaselineText) {
+        state[side].userEdited = true;
+        state[side].rawBytes = null;
+        state.activeSample = null;
+        state.suiteMode = false;
+        updateDemoActiveButtons();
+      }
     }
 
     // Event bindings
@@ -3126,22 +3930,14 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     $("btnDemoTdx").addEventListener("click", () => loadDemoSample("tdx_zig_repaint_demo"));
     $("btnDemoTv").addEventListener("click", () => loadDemoSample("tradingview_pine_lookahead_demo"));
     $("btnDemoPy").addEventListener("click", () => loadDemoSample("python_causal_clean_demo"));
+    $("btnDemoSuite").addEventListener("click", () => loadDemoSuite());
     $("btnRunAudit").addEventListener("click", () => runAudit());
     $("btnClear").addEventListener("click", clearAll);
     $("btnExportJson").addEventListener("click", exportJsonReceipt);
+    $("btnExportManifest").addEventListener("click", exportManifestReceipt);
     $("btnCopyCard").addEventListener("click", copyReportCard);
-    $("textEarly").addEventListener("input", () => {
-      if ($("textEarly").value !== state.early.decodedPreview) {
-        state.activeSample = null;
-        updateDemoActiveButtons();
-      }
-    });
-    $("textLate").addEventListener("input", () => {
-      if ($("textLate").value !== state.late.decodedPreview) {
-        state.activeSample = null;
-        updateDemoActiveButtons();
-      }
-    });
+    $("textEarly").addEventListener("input", () => handleTextareaInput("early"));
+    $("textLate").addEventListener("input", () => handleTextareaInput("late"));
 
     wireDropZone("dropEarly", "fileEarly", "early");
     wireDropZone("dropLate", "fileLate", "late");

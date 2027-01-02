@@ -3,12 +3,22 @@
 // Source: https://github.com/ChanProof/chanlun-bench
 //
 // Zero-dependency browser & Node.js CSV anti-repaint audit engine.
-// Mirrors src/chanlun_bench/csv_audit.py (v0.2.1) with 1:1 deterministic parity.
+// Mirrors src/chanlun_bench/csv_audit.py and canonical.py (v0.2.1) with 1:1 deterministic parity.
 
 /* CSV_AUDIT_CORE_BEGIN */
 const CSV_AUDIT_SCORECARD_SCHEMA = "chanlun_bench_csv_audit_v1";
+const BLIND_COMMIT_DOMAIN = "CHANPROOF_BLIND_COMMIT_V1";
+const MANIFEST_SCHEMA = "CHANPROOF_BLIND_COMMIT_V1";
+const SALT_BYTE_LENGTH = 32;
+const DEMO_SALT_HEX = "00".repeat(31) + "01";
+
 const SUPPORTED_PLATFORMS = Object.freeze(["auto", "tdx", "tradingview", "python"]);
 const CANDIDATE_DELIMITERS = Object.freeze([",", "\t", ";"]);
+const DEMO_SAMPLE_ORDER = Object.freeze([
+  "tdx_zig_repaint_demo",
+  "tradingview_pine_lookahead_demo",
+  "python_causal_clean_demo",
+]);
 
 const TS_ALIASES = Object.freeze([
   "timestamp",
@@ -75,9 +85,11 @@ const SYMBOL_ALIASES = Object.freeze([
 ]);
 
 const DIGITS_ONLY_RE = /^\d+(?:\.\d+)?$/;
-const FLOAT_STRICT_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-const ISO_RE =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:([Zz])|([+-])(\d{2}):?(\d{2})(?::(\d{2}))?)?)?$/;
+// Matches Python float() finite decimal syntax including PEP-515 underscores between digits.
+const PY_FLOAT_FINITE_RE =
+  /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
+const PY_FLOAT_NONFINITE_RE = /^[+-]?(?:inf(?:inity)?|nan)$/i;
+const NON_PRINTABLE_RE = /[\p{C}\p{Z}]/u;
 
 const EXPLICIT_DT_PATTERNS = Object.freeze([
   // %Y-%m-%d %H:%M:%S / %H:%M / date-only
@@ -177,6 +189,9 @@ const SHA256_K = new Uint32Array([
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
+
+const _F64_BUF = new ArrayBuffer(8);
+const _F64_VIEW = new DataView(_F64_BUF);
 
 function sha256HexFallback(bytes) {
   const len = bytes.length;
@@ -281,26 +296,195 @@ function cmpStr(a, b) {
   return ia < a.length ? 1 : ib < b.length ? -1 : 0;
 }
 
-function roundHalfToEven(value, decimals = 6) {
-  if (!Number.isFinite(value)) return value;
-  const factor = 10 ** decimals;
-  const scaled = value * factor;
-  const floor = Math.floor(scaled);
-  const diff = scaled - floor;
-  let rounded;
-  if (diff < 0.5 - 1e-12) {
-    rounded = floor;
-  } else if (diff > 0.5 + 1e-12) {
-    rounded = floor + 1;
-  } else {
-    rounded = Math.abs(floor % 2) === 0 ? floor : floor + 1;
+/**
+ * Exact IEEE-754 binary64 decomposition and rational half-to-even (banker's) rounding
+ * to `decimals` fractional decimal places, matching CPython's `_Py_dg_dtoa` / `round(x, decimals)`.
+ */
+function roundScaledBigInt(value, decimals = 6) {
+  _F64_VIEW.setFloat64(0, value, false);
+  const hi = _F64_VIEW.getUint32(0, false);
+  const lo = _F64_VIEW.getUint32(4, false);
+  const bits = (BigInt(hi) << 32n) | BigInt(lo);
+  const signBit = Number((bits >> 63n) & 1n);
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const fracBits = bits & 0xfffffffffffffn;
+
+  if (expBits === 0x7ff) {
+    throw new Error(`Cannot round non-finite float: ${String(value)}`);
   }
-  const result = rounded / factor;
-  return Object.is(result, -0) ? 0 : result;
+  if (expBits === 0 && fracBits === 0n) {
+    return { signBit, q: 0n };
+  }
+
+  let mantissa;
+  let binExp;
+  if (expBits === 0) {
+    mantissa = fracBits;
+    binExp = -1074; // 1 - 1023 - 52
+  } else {
+    mantissa = (1n << 52n) | fracBits;
+    binExp = expBits - 1075; // expBits - 1023 - 52
+  }
+
+  const p5 = 5n ** BigInt(decimals);
+  const shift = binExp + decimals;
+  let q;
+  if (shift >= 0) {
+    q = (mantissa * p5) << BigInt(shift);
+  } else {
+    const s = BigInt(-shift);
+    const num = mantissa * p5;
+    q = num >> s;
+    const rem = num & ((1n << s) - 1n);
+    const half = 1n << (s - 1n);
+    if (rem > half || (rem === half && (q & 1n) === 1n)) {
+      q += 1n;
+    }
+  }
+  return { signBit, q };
+}
+
+function fmtFixed(value, decimals = 6) {
+  if (!Number.isFinite(value)) {
+    throw new Error(`Cannot format non-finite float: ${String(value)}`);
+  }
+  const { signBit, q } = roundScaledBigInt(value, decimals);
+  const sign = signBit ? "-" : "";
+  if (decimals === 0) {
+    return sign + q.toString();
+  }
+  const digits = q.toString().padStart(decimals + 1, "0");
+  const cut = digits.length - decimals;
+  return `${sign}${digits.slice(0, cut)}.${digits.slice(cut)}`;
 }
 
 function fmt6(value) {
-  return roundHalfToEven(value, 6).toFixed(6);
+  return fmtFixed(value, 6);
+}
+
+function roundHalfToEven(value, decimals = 6) {
+  if (!Number.isFinite(value)) return value;
+  const decStr = fmtFixed(value, decimals);
+  const result = Number(decStr);
+  return Object.is(result, -0) ? 0 : result;
+}
+
+/**
+ * Extract shortest round-trip decimal significand digits and base-10 exponent from a finite non-zero JS Number.
+ */
+function decomposeShortestDecimal(absVal) {
+  const absStr = absVal.toString();
+  let digits;
+  let exp;
+  const eIdx = absStr.indexOf("e");
+  if (eIdx !== -1) {
+    const mant = absStr.slice(0, eIdx);
+    exp = Number(absStr.slice(eIdx + 1));
+    digits = mant.replace(".", "");
+  } else if (absStr.startsWith("0.")) {
+    const afterDot = absStr.slice(2);
+    let z = 0;
+    while (z < afterDot.length && afterDot[z] === "0") z += 1;
+    digits = afterDot.slice(z);
+    exp = -(z + 1);
+  } else {
+    const dotIdx = absStr.indexOf(".");
+    if (dotIdx === -1) {
+      digits = absStr;
+      exp = absStr.length - 1;
+    } else {
+      digits = absStr.slice(0, dotIdx) + absStr.slice(dotIdx + 1);
+      exp = dotIdx - 1;
+    }
+  }
+  digits = digits.replace(/0+$/, "") || "0";
+  return { digits, exp };
+}
+
+/**
+ * Exact replica of CPython `float.__repr__` / `json.dumps(float(v))` (including `.0` suffix on whole floats,
+ * `-0.0` sign preservation, and two-digit exponent scientific notation for `exp < -4` or `exp >= 16`).
+ */
+function pythonFloatRepr(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Non-finite float is forbidden: ${String(value)}`);
+  }
+  if (num === 0) {
+    return Object.is(num, -0) ? "-0.0" : "0.0";
+  }
+  const sign = num < 0 ? "-" : "";
+  const { digits, exp } = decomposeShortestDecimal(Math.abs(num));
+  if (exp < -4 || exp >= 16) {
+    const expSign = exp >= 0 ? "+" : "-";
+    const expStr = String(Math.abs(exp)).padStart(2, "0");
+    if (digits.length === 1) {
+      return `${sign}${digits}e${expSign}${expStr}`;
+    }
+    return `${sign}${digits[0]}.${digits.slice(1)}e${expSign}${expStr}`;
+  }
+  if (exp < 0) {
+    return `${sign}0.${"0".repeat(-exp - 1)}${digits}`;
+  }
+  if (exp >= digits.length - 1) {
+    return `${sign}${digits}${"0".repeat(exp - digits.length + 1)}.0`;
+  }
+  return `${sign}${digits.slice(0, exp + 1)}.${digits.slice(exp + 1)}`;
+}
+
+/**
+ * Exact replica of `chanlun_bench.canonical.canonical_json_dumps` number normalization:
+ * - Non-finite numbers rejected
+ * - `0.0` and `-0.0` serialize as `"0"`
+ * - Whole-number floats (`value.is_integer()`) serialize as exact arbitrary-precision integers
+ * - Fractional floats use CPython `float.__repr__` (`exp < -4` -> `1e-05` / `1e-06`, `-4 <= exp < 16` -> fixed)
+ */
+function formatCanonicalNumber(value) {
+  if (!Number.isFinite(value)) {
+    throw new Error(`Non-finite float is forbidden in canonical JSON: ${String(value)}`);
+  }
+  if (value === 0) {
+    return "0";
+  }
+  if (Number.isInteger(value)) {
+    return BigInt(value).toString();
+  }
+  return pythonFloatRepr(value);
+}
+
+/**
+ * Exact replica of CPython `repr(str)` (`!r` formatting) for signal kinds and IDs.
+ */
+function pyReprStr(input) {
+  const s = String(input);
+  const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
+  let out = quote;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === quote) {
+      out += "\\" + quote;
+    } else if (cp === 0x09) {
+      out += "\\t";
+    } else if (cp === 0x0a) {
+      out += "\\n";
+    } else if (cp === 0x0d) {
+      out += "\\r";
+    } else if (cp < 0x20 || cp === 0x7f || (cp !== 0x20 && NON_PRINTABLE_RE.test(ch))) {
+      if (cp <= 0xff) {
+        out += "\\x" + cp.toString(16).padStart(2, "0");
+      } else if (cp <= 0xffff) {
+        out += "\\u" + cp.toString(16).padStart(4, "0");
+      } else {
+        out += "\\U" + cp.toString(16).padStart(8, "0");
+      }
+    } else {
+      out += ch;
+    }
+  }
+  out += quote;
+  return out;
 }
 
 function stripLeadingBom(text) {
@@ -332,15 +516,175 @@ function validateUtcComponents(year, month, day, hour = 0, minute = 0, second = 
   );
 }
 
-function componentsToMicros(year, month, day, hour = 0, minute = 0, second = 0, micro = 0, offsetSeconds = 0) {
+const MIN_EPOCH_US = -62135596800000000n; // 0001-01-01T00:00:00Z
+const MAX_EPOCH_US = 253402300799999999n; // 9999-12-31T23:59:59.999999Z
+
+function componentsToMicros(year, month, day, hour = 0, minute = 0, second = 0, micro = 0, offsetMicros = 0n) {
   if (!validateUtcComponents(year, month, day, hour, minute, second)) {
     throw new Error(`Invalid calendar date/time: ${year}-${month}-${day} ${hour}:${minute}:${second}`);
   }
   const d = new Date(0);
   d.setUTCFullYear(year, month - 1, day);
   d.setUTCHours(hour, minute, second, 0);
-  const utcMs = BigInt(d.getTime()) - BigInt(offsetSeconds) * 1000n;
-  return utcMs * 1000n + BigInt(micro);
+  const offUs = typeof offsetMicros === "bigint" ? offsetMicros : BigInt(offsetMicros) * 1000000n;
+  const totalUs = BigInt(d.getTime()) * 1000n + BigInt(micro) - offUs;
+  if (totalUs < MIN_EPOCH_US || totalUs > MAX_EPOCH_US) {
+    throw new Error(`Timestamp out of range [0001..9999]: ${year}-${month}-${day}`);
+  }
+  return totalUs;
+}
+
+function isoWeekToYmd(isoYear, isoWeek, isoWeekday) {
+  if (isoYear < 1 || isoYear > 9999 || isoWeek < 1 || isoWeek > 53 || isoWeekday < 1 || isoWeekday > 7) {
+    return null;
+  }
+  const jan4 = new Date(0);
+  jan4.setUTCFullYear(isoYear, 0, 4);
+  jan4.setUTCHours(0, 0, 0, 0);
+  const jan4Dow = jan4.getUTCDay() || 7;
+  const w1MonMs = jan4.getTime() - (jan4Dow - 1) * 86400000;
+  const targetMs = w1MonMs + ((isoWeek - 1) * 7 + (isoWeekday - 1)) * 86400000;
+  const target = new Date(targetMs);
+  const targetDow = target.getUTCDay() || 7;
+  const thu = new Date(targetMs + (4 - targetDow) * 86400000);
+  const checkIsoYear = thu.getUTCFullYear();
+  const jan1 = new Date(0);
+  jan1.setUTCFullYear(checkIsoYear, 0, 1);
+  jan1.setUTCHours(0, 0, 0, 0);
+  const checkIsoWeek = Math.floor((thu.getTime() - jan1.getTime()) / 86400000 / 7) + 1;
+  const y = target.getUTCFullYear();
+  if (checkIsoYear !== isoYear || checkIsoWeek !== isoWeek || y < 1 || y > 9999) {
+    return null;
+  }
+  return {
+    year: y,
+    month: target.getUTCMonth() + 1,
+    day: target.getUTCDate(),
+  };
+}
+
+/**
+ * Mirrors Python 3.11+ `datetime.fromisoformat` (including compact `YYYYMMDDTHHMMSS`,
+ * ISO week dates, comma/dot fractional microseconds, and `[+-]HH[:MM[:SS[.ffffff]]]` offsets).
+ * Returns `null` when `raw` is not a valid ISO-8601 string so explicit strptime formats can run next.
+ */
+function tryParseIsoFormatToMicros(raw) {
+  const isoCandidate = /[Zz]$/.test(raw) ? `${raw.slice(0, -1)}+00:00` : raw;
+
+  let year;
+  let month;
+  let day;
+  let pos = 0;
+
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoCandidate);
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+    pos = 10;
+  } else if ((m = /^(\d{4})-W(\d{2})-([1-7])/.exec(isoCandidate))) {
+    const ymd = isoWeekToYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!ymd) return null;
+    year = ymd.year;
+    month = ymd.month;
+    day = ymd.day;
+    pos = 10;
+  } else if ((m = /^(\d{4})W(\d{2})([1-7])/.exec(isoCandidate))) {
+    const ymd = isoWeekToYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!ymd) return null;
+    year = ymd.year;
+    month = ymd.month;
+    day = ymd.day;
+    pos = 8;
+  } else if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(isoCandidate))) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+    pos = 8;
+  } else {
+    return null;
+  }
+
+  if (!validateUtcComponents(year, month, day)) {
+    return null;
+  }
+  if (pos === isoCandidate.length) {
+    try {
+      return componentsToMicros(year, month, day);
+    } catch {
+      return null;
+    }
+  }
+
+  // Python's fromisoformat accepts any single ASCII separator character between date and time.
+  const sepCode = isoCandidate.charCodeAt(pos);
+  if (sepCode > 0x7f) return null;
+  pos += 1;
+  if (pos >= isoCandidate.length) return null;
+
+  const rest = isoCandidate.slice(pos);
+  const hmMatch = /^(\d{2})/.exec(rest);
+  if (!hmMatch) return null;
+
+  const hour = Number(hmMatch[1]);
+  let minute = 0;
+  let second = 0;
+  let tPos = 2;
+
+  if (tPos < rest.length && rest[tPos] === ":") {
+    const extMatch = /^:(\d{2})(?::(\d{2}))?/.exec(rest.slice(tPos));
+    if (!extMatch) return null;
+    minute = Number(extMatch[1]);
+    tPos += 3;
+    if (extMatch[2] !== undefined) {
+      second = Number(extMatch[2]);
+      tPos += 3;
+    }
+  } else if (tPos < rest.length && rest[tPos] >= "0" && rest[tPos] <= "9") {
+    const basicMatch = /^(\d{2})(\d{2})?/.exec(rest.slice(tPos));
+    if (!basicMatch) return null;
+    minute = Number(basicMatch[1]);
+    tPos += 2;
+    if (basicMatch[2] !== undefined) {
+      second = Number(basicMatch[2]);
+      tPos += 2;
+    }
+  }
+
+  let micro = 0;
+  if (tPos < rest.length && (rest[tPos] === "." || rest[tPos] === ",")) {
+    const fracMatch = /^[.,](\d+)/.exec(rest.slice(tPos));
+    if (!fracMatch) return null;
+    const frac = fracMatch[1];
+    micro = Number(frac.padEnd(6, "0").slice(0, 6));
+    tPos += 1 + frac.length;
+  }
+
+  let offsetMicros = 0n;
+  const tzPart = rest.slice(tPos);
+  if (tzPart.length > 0) {
+    if (tzPart === "Z" || tzPart === "z") {
+      offsetMicros = 0n;
+    } else {
+      const tzExt = /^([+-])(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?$/.exec(tzPart);
+      const tzBasic = tzExt ? null : /^([+-])(\d{2})(\d{2})(?:(\d{2})(?:[.,](\d+))?)?$/.exec(tzPart);
+      const tm = tzExt || tzBasic;
+      if (!tm) return null;
+      const sign = tm[1] === "+" ? 1n : -1n;
+      const offH = Number(tm[2]);
+      const offM = tm[3] !== undefined ? Number(tm[3]) : 0;
+      const offS = tm[4] !== undefined ? Number(tm[4]) : 0;
+      const offMicro = tm[5] !== undefined ? Number(tm[5].padEnd(6, "0").slice(0, 6)) : 0;
+      if (offH > 23 || offM > 59 || offS > 59) return null;
+      offsetMicros = sign * (BigInt(offH * 3600 + offM * 60 + offS) * 1000000n + BigInt(offMicro));
+    }
+  }
+
+  try {
+    return componentsToMicros(year, month, day, hour, minute, second, micro, offsetMicros);
+  } catch {
+    return null;
+  }
 }
 
 function formatUtcIso(epochUs) {
@@ -417,45 +761,22 @@ function parseTimestampToMicros(value) {
     if (!hasDot) {
       micros = isMs ? BigInt(raw) * 1000n : BigInt(raw) * 1000000n;
     } else {
-      const scaled = isMs ? epochNum * 1000.0 : epochNum * 1e6;
-      if (!Number.isFinite(scaled)) {
+      const epochSec = isMs ? epochNum / 1000.0 : epochNum;
+      if (!Number.isFinite(epochSec)) {
         throw new Error(`Out-of-range epoch timestamp: ${JSON.stringify(value)}`);
       }
-      micros = BigInt(Math.round(scaled));
+      const { signBit, q } = roundScaledBigInt(epochSec, 6);
+      micros = signBit ? -q : q;
     }
-    const minUs = -62135596800000000n; // 0001-01-01T00:00:00Z
-    const maxUs = 253402300799999999n; // 9999-12-31T23:59:59.999999Z
-    if (micros < minUs || micros > maxUs) {
+    if (micros < MIN_EPOCH_US || micros > MAX_EPOCH_US) {
       throw new Error(`Out-of-range epoch timestamp: ${JSON.stringify(value)}`);
     }
     return micros;
   }
 
-  const isoMatch = ISO_RE.exec(raw);
-  if (isoMatch) {
-    const year = Number(isoMatch[1]);
-    const month = Number(isoMatch[2]);
-    const day = Number(isoMatch[3]);
-    const hour = isoMatch[4] ? Number(isoMatch[4]) : 0;
-    const minute = isoMatch[5] ? Number(isoMatch[5]) : 0;
-    const second = isoMatch[6] ? Number(isoMatch[6]) : 0;
-    let micro = 0;
-    if (isoMatch[7]) {
-      const frac = isoMatch[7];
-      micro = Number(frac.padEnd(6, "0").slice(0, 6));
-    }
-    let offsetSeconds = 0;
-    if (isoMatch[9]) {
-      const sign = isoMatch[9] === "+" ? 1 : -1;
-      const offH = Number(isoMatch[10]);
-      const offM = Number(isoMatch[11]);
-      const offS = isoMatch[12] ? Number(isoMatch[12]) : 0;
-      if (offH > 23 || offM > 59 || offS > 59) {
-        throw new Error(`Invalid timezone offset in timestamp: ${JSON.stringify(value)}`);
-      }
-      offsetSeconds = sign * (offH * 3600 + offM * 60 + offS);
-    }
-    return componentsToMicros(year, month, day, hour, minute, second, micro, offsetSeconds);
+  const isoMicros = tryParseIsoFormatToMicros(raw);
+  if (isoMicros !== null) {
+    return isoMicros;
   }
 
   for (let i = 0; i < EXPLICIT_DT_PATTERNS.length; i += 1) {
@@ -467,7 +788,11 @@ function parseTimestampToMicros(value) {
     const hour = m[4] ? Number(m[4]) : 0;
     const minute = m[5] ? Number(m[5]) : 0;
     const second = m[6] ? Number(m[6]) : 0;
-    return componentsToMicros(year, month, day, hour, minute, second);
+    try {
+      return componentsToMicros(year, month, day, hour, minute, second);
+    } catch {
+      continue;
+    }
   }
 
   throw new Error(
@@ -681,15 +1006,20 @@ function parsePrice(rawValue, rowNumber, sourceLabel) {
   if (!cleaned) {
     throw new Error(`Empty price at row ${rowNumber} in ${sourceLabel}.`);
   }
-  if (!FLOAT_STRICT_RE.test(cleaned)) {
+  if (PY_FLOAT_NONFINITE_RE.test(cleaned)) {
     throw new Error(
-      `Invalid numeric price ${JSON.stringify(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+      `Non-finite price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
     );
   }
-  const price = Number(cleaned);
+  if (!PY_FLOAT_FINITE_RE.test(cleaned)) {
+    throw new Error(
+      `Invalid numeric price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+    );
+  }
+  const price = Number(cleaned.replace(/_/g, ""));
   if (!Number.isFinite(price)) {
     throw new Error(
-      `Non-finite price ${JSON.stringify(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
+      `Non-finite price ${pyReprStr(rawValue)} at row ${rowNumber} in ${sourceLabel}.`
     );
   }
   return price;
@@ -980,7 +1310,7 @@ function matchBySymbolTs(earlyRows, lateRows, priceTol, defects) {
       mutated += 1;
       const changes = [];
       if (normalizeKind(eRow.kind) !== normalizeKind(lRow.kind)) {
-        changes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+        changes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
       }
       if (!isPriceClose(eRow.price, lRow.price, priceTol)) {
         changes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
@@ -1158,7 +1488,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
         } else if (!sameTs) {
           shifted += 1;
           const notes = [`ts ${eRow.ts} -> ${lRow.ts}`];
-          if (!sameKind) notes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+          if (!sameKind) notes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
           if (!samePrice) notes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
           defects.push({
             defect_type: "timestamp_shift",
@@ -1174,7 +1504,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
         } else {
           mutated += 1;
           const notes = [];
-          if (!sameKind) notes.push(`kind '${eRow.kind}' -> '${lRow.kind}'`);
+          if (!sameKind) notes.push(`kind ${pyReprStr(eRow.kind)} -> ${pyReprStr(lRow.kind)}`);
           if (!samePrice) notes.push(`price ${fmt6(eRow.price)} -> ${fmt6(lRow.price)}`);
           defects.push({
             defect_type: "mutated_signal",
@@ -1202,7 +1532,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
           late_kind: null,
           early_price: roundHalfToEven(eRow.price, 6),
           late_price: null,
-          details: `Signal '${sigId}' present in early snapshot disappeared in late snapshot.`,
+          details: `Signal ${pyReprStr(sigId)} present in early snapshot disappeared in late snapshot.`,
         });
       }
 
@@ -1218,7 +1548,7 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
           late_kind: lRow.kind,
           early_price: null,
           late_price: roundHalfToEven(lRow.price, 6),
-          details: `Signal '${sigId}' retroactively appeared inside cutoff window.`,
+          details: `Signal ${pyReprStr(sigId)} retroactively appeared inside cutoff window.`,
         });
       }
     }
@@ -1309,37 +1639,115 @@ function auditCsvRows(earlyRows, lateRows, options = {}) {
   };
 }
 
-function canonicalJsonValue(value) {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new Error(`Non-finite float is forbidden in canonical JSON: ${String(value)}`);
-    }
-    if (value === 0) return 0;
-    return value;
-  }
+function canonicalJsonString(value) {
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "boolean") return value ? "true" : "false";
+  if (t === "string") return JSON.stringify(value);
+  if (t === "bigint") return value.toString();
+  if (t === "number") return formatCanonicalNumber(value);
   if (Array.isArray(value)) {
-    return value.map(canonicalJsonValue);
+    const parts = new Array(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      parts[i] = canonicalJsonString(value[i]);
+    }
+    return `[${parts.join(",")}]`;
   }
-  if (typeof value === "object") {
-    const out = {};
+  if (t === "object") {
     const keys = Object.keys(value).sort(cmpStr);
+    const parts = new Array(keys.length);
     for (let i = 0; i < keys.length; i += 1) {
       const k = keys[i];
-      out[k] = canonicalJsonValue(value[k]);
+      parts[i] = `${JSON.stringify(k)}:${canonicalJsonString(value[k])}`;
     }
-    return out;
+    return `{${parts.join(",")}}`;
   }
-  throw new Error(`Unsupported type for canonical JSON serialization: ${typeof value}`);
+  throw new TypeError(`Unsupported type for canonical JSON serialization: ${t}`);
 }
 
-function canonicalJsonString(data) {
-  return JSON.stringify(canonicalJsonValue(data));
+function parseSaltHex(saltHex) {
+  if (typeof saltHex !== "string") {
+    throw new TypeError("Salt hex must be a string.");
+  }
+  const cleaned = saltHex.trim().toLowerCase();
+  if (cleaned.length !== SALT_BYTE_LENGTH * 2) {
+    throw new Error(
+      `Salt hex must be exactly ${SALT_BYTE_LENGTH * 2} hex chars (${SALT_BYTE_LENGTH} bytes), got ${cleaned.length} chars`
+    );
+  }
+  if (!/^[0-9a-f]{64}$/.test(cleaned)) {
+    throw new Error(`Invalid hexadecimal salt: ${JSON.stringify(saltHex)}`);
+  }
+  const saltBytes = new Uint8Array(SALT_BYTE_LENGTH);
+  for (let i = 0; i < SALT_BYTE_LENGTH; i += 1) {
+    saltBytes[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  }
+  return { saltHex: cleaned, saltBytes };
 }
 
-async function buildAuditScorecard(summary, mode = "browser_local") {
+function generateSaltHex() {
+  const buf = new Uint8Array(SALT_BYTE_LENGTH);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(buf);
+  } else {
+    throw new Error("Cryptographically secure random generator (crypto.getRandomValues) is unavailable.");
+  }
+  let hex = "";
+  for (let i = 0; i < buf.length; i += 1) {
+    hex += buf[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+async function computeBlindCommit(payload, saltHex = null) {
+  const actualHex =
+    saltHex !== null && saltHex !== undefined && String(saltHex).trim() !== ""
+      ? parseSaltHex(String(saltHex)).saltHex
+      : generateSaltHex();
+  const { saltBytes } = parseSaltHex(actualHex);
+  const enc = new TextEncoder();
+  const domainBytes = enc.encode(BLIND_COMMIT_DOMAIN);
+  const payloadBytes = enc.encode(canonicalJsonString(payload));
+  const payloadSha256 = await sha256Hex(payloadBytes);
+
+  const commitmentInput = new Uint8Array(domainBytes.length + saltBytes.length + payloadBytes.length);
+  commitmentInput.set(domainBytes, 0);
+  commitmentInput.set(saltBytes, domainBytes.length);
+  commitmentInput.set(payloadBytes, domainBytes.length + saltBytes.length);
+  const commitmentSha256 = await sha256Hex(commitmentInput);
+
+  return {
+    schema: BLIND_COMMIT_DOMAIN,
+    hash_algorithm: "SHA-256",
+    formula: 'SHA256("CHANPROOF_BLIND_COMMIT_V1" || 32-byte-salt || canonical_json(payload))',
+    salt_hex: actualHex,
+    payload_sha256: payloadSha256,
+    commitment_sha256: commitmentSha256,
+    canonical_payload_bytes: payloadBytes.length,
+  };
+}
+
+async function verifyBlindCommit(payload, saltHex, expectedCommitmentSha256) {
+  const { saltBytes } = parseSaltHex(saltHex);
+  const enc = new TextEncoder();
+  const domainBytes = enc.encode(BLIND_COMMIT_DOMAIN);
+  const payloadBytes = enc.encode(canonicalJsonString(payload));
+  const commitmentInput = new Uint8Array(domainBytes.length + saltBytes.length + payloadBytes.length);
+  commitmentInput.set(domainBytes, 0);
+  commitmentInput.set(saltBytes, domainBytes.length);
+  commitmentInput.set(payloadBytes, domainBytes.length + saltBytes.length);
+  const computed = await sha256Hex(commitmentInput);
+  const expected = String(expectedCommitmentSha256 || "").trim().toLowerCase();
+  if (computed.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computed.length; i += 1) {
+    diff |= computed.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function buildAuditScorecard(summaryOrSummaries, mode = "standard") {
+  const summaries = Array.isArray(summaryOrSummaries) ? summaryOrSummaries : [summaryOrSummaries];
   const unsigned = {
     schema: CSV_AUDIT_SCORECARD_SCHEMA,
     mode,
@@ -1349,13 +1757,63 @@ async function buildAuditScorecard(summary, mode = "browser_local") {
       synthetic_samples_only: mode === "demo",
       third_party_scores_fabricated: false,
     },
-    summary_count: 1,
-    summaries: [summary],
+    summary_count: summaries.length,
+    summaries,
   };
   const digest = await sha256Hex(new TextEncoder().encode(canonicalJsonString(unsigned)));
   return {
     ...unsigned,
     scorecard_sha256: digest,
+  };
+}
+
+async function buildAuditManifest(scorecard, options = {}) {
+  const opts = typeof options === "string" ? { mode: options } : options || {};
+  const mode = opts.mode !== undefined && opts.mode !== null ? opts.mode : scorecard.mode || "standard";
+  const explicitSalt =
+    opts.salt_hex !== undefined && opts.salt_hex !== null && String(opts.salt_hex).trim() !== ""
+      ? String(opts.salt_hex)
+      : null;
+
+  const compactPayload = {
+    schema: scorecard.schema,
+    mode: scorecard.mode,
+    governance: scorecard.governance,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    case_metrics: scorecard.summaries.map((item) => ({
+      case_name: item.case_name,
+      platform: item.platform,
+      early_csv_sha256: item.early_csv_sha256,
+      late_csv_sha256: item.late_csv_sha256,
+      cutoff_ts: item.cutoff_ts,
+      total_early_in_window: item.total_early_in_window,
+      total_late_in_window: item.total_late_in_window,
+      unchanged_signals: item.unchanged_signals,
+      disappeared_signals: item.disappeared_signals,
+      backfilled_signals: item.backfilled_signals,
+      shifted_signals: item.shifted_signals,
+      mutated_signals: item.mutated_signals,
+      causal_order_violations: item.causal_order_violations,
+      new_post_cutoff_signals: item.new_post_cutoff_signals,
+      overall_repaint_rate: item.overall_repaint_rate,
+      status: item.status,
+      passed: item.passed,
+    })),
+  };
+
+  const effectiveSalt = explicitSalt !== null ? explicitSalt : mode === "demo" ? DEMO_SALT_HEX : null;
+  const commitment = await computeBlindCommit(compactPayload, effectiveSalt);
+
+  return {
+    schema: MANIFEST_SCHEMA,
+    mode,
+    non_production_demo_salt: mode === "demo" && explicitSalt === null,
+    governance: {
+      LIVE_TRADING_APPROVED: "NO",
+      real_capital_trades: 0,
+    },
+    commitment,
+    payload: compactPayload,
   };
 }
 
@@ -1382,6 +1840,7 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
 
   const stem = (name) => String(name).replace(/\.[^.]+$/, "");
   const caseName = options.case_name || `${stem(earlyFile)}_vs_${stem(lateFile)}`;
+  const mode = options.mode || "standard";
 
   const summary = auditCsvRows(earlyParsed.rows, lateParsed.rows, {
     platform: resolvedPlatform,
@@ -1394,10 +1853,18 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     late_csv_sha256: lateParsed.csv_sha256,
   });
 
-  const scorecard = await buildAuditScorecard(summary, options.mode || "browser_local");
+  const scorecard = await buildAuditScorecard(summary, mode);
+  const manifest = await buildAuditManifest(scorecard, {
+    mode,
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+
   return {
     summary,
     scorecard,
+    manifest,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    commitment_sha256: manifest.commitment.commitment_sha256,
     early_meta: {
       file_name: earlyFile,
       encoding: earlyParsed.encoding,
@@ -1422,14 +1889,83 @@ async function auditCsvBuffers(earlyBytes, lateBytes, options = {}) {
     late_decoded_text: lateParsed.decoded_text,
   };
 }
+
+async function auditCsvBatch(pairs, options = {}) {
+  if (!Array.isArray(pairs) || pairs.length === 0) {
+    throw new Error("auditCsvBatch requires a non-empty array of snapshot pairs.");
+  }
+  const mode = options.mode || "standard";
+  const summaries = [];
+  const items = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    const pairSalt =
+      options.salt_hex !== undefined
+        ? options.salt_hex
+        : pair.salt_hex !== undefined
+          ? pair.salt_hex
+          : null;
+    const single = await auditCsvBuffers(pair.early_bytes, pair.late_bytes, {
+      ...pair,
+      mode,
+      salt_hex: pairSalt,
+    });
+    summaries.push(single.summary);
+    items.push(single);
+  }
+  const scorecard = await buildAuditScorecard(summaries, mode);
+  const manifest = await buildAuditManifest(scorecard, {
+    mode,
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+  return {
+    summaries,
+    scorecard,
+    manifest,
+    scorecard_sha256: scorecard.scorecard_sha256,
+    commitment_sha256: manifest.commitment.commitment_sha256,
+    items,
+  };
+}
+
+async function runBundledDemoSuite(options = {}) {
+  const enc = new TextEncoder();
+  const pairs = DEMO_SAMPLE_ORDER.map((key) => {
+    const sample = DEMO_CSV_SAMPLES[key];
+    return {
+      case_name: sample.case_name,
+      platform: sample.platform,
+      early_file: sample.early_file,
+      late_file: sample.late_file,
+      early_bytes: enc.encode(sample.early_csv),
+      late_bytes: enc.encode(sample.late_csv),
+      cutoff_ts: options.cutoff_ts || null,
+      price_tol: options.price_tol !== undefined && options.price_tol !== null ? options.price_tol : 1e-6,
+    };
+  });
+  return auditCsvBatch(pairs, {
+    mode: options.mode || "demo",
+    salt_hex: options.salt_hex !== undefined ? options.salt_hex : null,
+  });
+}
 /* CSV_AUDIT_CORE_END */
 
 export {
   CSV_AUDIT_SCORECARD_SCHEMA,
+  BLIND_COMMIT_DOMAIN,
+  MANIFEST_SCHEMA,
+  SALT_BYTE_LENGTH,
+  DEMO_SALT_HEX,
   SUPPORTED_PLATFORMS,
+  DEMO_SAMPLE_ORDER,
   DEMO_CSV_SAMPLES,
   sha256Hex,
   sha256HexFallback,
+  roundHalfToEven,
+  fmtFixed,
+  fmt6,
+  pythonFloatRepr,
+  pyReprStr,
   parseTimestampToMicros,
   formatUtcIso,
   decodeCsvBytes,
@@ -1439,6 +1975,13 @@ export {
   parseCsvSignalsFromBytes,
   auditCsvRows,
   buildAuditScorecard,
+  buildAuditManifest,
+  computeBlindCommit,
+  verifyBlindCommit,
+  parseSaltHex,
+  generateSaltHex,
   auditCsvBuffers,
+  auditCsvBatch,
+  runBundledDemoSuite,
   canonicalJsonString,
 };
