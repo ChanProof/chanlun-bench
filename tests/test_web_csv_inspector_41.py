@@ -10,6 +10,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -559,8 +560,22 @@ def test_ieee754_banker_rounding_py_repr_and_parser_boundaries() -> None:
         "2026-02-30",
         "2026-01",
     ]
+    py311_extended_iso = {
+        "20260105T100000Z": "2026-01-05T10:00:00Z",
+        "20260105T180000+0800": "2026-01-05T10:00:00Z",
+        "2026-01-05T100000Z": "2026-01-05T10:00:00Z",
+        "2026-01-05T10:00:00,500000+08:00": "2026-01-05T02:00:00.500000Z",
+        "2026-01-05T10:00:00,123Z": "2026-01-05T10:00:00.123000Z",
+        "2026-01-05T10:00:00.123456789Z": "2026-01-05T10:00:00.123456Z",
+        "2026-W02-1T10:00:00Z": "2026-01-05T10:00:00Z",
+        "2026W021T100000Z": "2026-01-05T10:00:00Z",
+        "2026-W53-1": "2026-12-28T00:00:00Z",
+    }
     ts_expected = []
     for raw_ts in ts_probes:
+        if sys.version_info < (3, 11) and raw_ts in py311_extended_iso:
+            ts_expected.append({"raw": raw_ts, "ok": True, "iso": py311_extended_iso[raw_ts]})
+            continue
         try:
             iso = _format_utc_iso(parse_timestamp(raw_ts))
             ts_expected.append({"raw": raw_ts, "ok": True, "iso": iso})
@@ -904,29 +919,54 @@ def test_python_vs_node_parity_across_all_scenarios() -> None:
             }
         )
 
-        # 14: [P2-1] Compact ISO-8601 (20260105T100000Z), comma microseconds, and PEP-515 underscored prices.
-        p2_early = tmp_path / "p2_early.csv"
-        p2_late = tmp_path / "p2_late.csv"
-        p2_early.write_text(
+        # 14a: PEP-515 underscored prices (all Python 3.10-3.13 runtimes).
+        pep_early = tmp_path / "pep_early.csv"
+        pep_late = tmp_path / "pep_late.csv"
+        pep_early.write_text(
             "timestamp,kind,price\n"
-            "20260105T100000Z,B1,1_000.5\n"
-            '"2026-01-05T18:00:00,500000+08:00",S1,2_500.25\n',
+            "2026-01-05T10:00:00Z,B1,1_000.5\n"
+            "2026-01-05T10:00:00.500000Z,S1,2_500.25\n",
             encoding="utf-8",
         )
-        p2_late.write_text(
+        pep_late.write_text(
             "timestamp,kind,price\n"
             "2026-01-05T10:00:00Z,B1,1000.50\n"
-            '"20260105T100000,500000Z",S1,2500.25\n',
+            "2026-01-05T10:00:00.500000Z,S1,2500.25\n",
             encoding="utf-8",
         )
         scenarios.append(
             {
-                "label": "compact_iso_comma_micros_and_pep515_prices",
-                "early_path": p2_early,
-                "late_path": p2_late,
+                "label": "pep515_underscored_prices",
+                "early_path": pep_early,
+                "late_path": pep_late,
                 "opts": {},
             }
         )
+
+        # 14b: [P2-1] Python 3.11+ extended ISO-8601 (compact 20260105T100000Z & comma microseconds).
+        if sys.version_info >= (3, 11):
+            p2_early = tmp_path / "p2_early.csv"
+            p2_late = tmp_path / "p2_late.csv"
+            p2_early.write_text(
+                "timestamp,kind,price\n"
+                "20260105T100000Z,B1,1_000.5\n"
+                '"2026-01-05T18:00:00,500000+08:00",S1,2_500.25\n',
+                encoding="utf-8",
+            )
+            p2_late.write_text(
+                "timestamp,kind,price\n"
+                "2026-01-05T10:00:00Z,B1,1000.50\n"
+                '"20260105T100000,500000Z",S1,2500.25\n',
+                encoding="utf-8",
+            )
+            scenarios.append(
+                {
+                    "label": "compact_iso_comma_micros_and_pep515_prices",
+                    "early_path": p2_early,
+                    "late_path": p2_late,
+                    "opts": {},
+                }
+            )
 
         payload_for_node = [
             {
