@@ -107,6 +107,8 @@ Exact deterministic digests from `chanlun-bench audit-csv --demo`:
 
 See [`examples/csv_audit_quickstart.py`](https://github.com/ChanProof/chanlun-bench/blob/main/examples/csv_audit_quickstart.py) for programmatic usage.
 
+> **No Python? Zero-Install Offline Browser Tool:** Open [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html) directly in any modern browser for 100% local drag-and-drop CSV anti-repaint inspection (zero external CDN, zero bytes uploaded, GBK/GB18030 + UTF-8, bilingual EN/ZH).
+
 ---
 
 ## Why `chanlun-bench` Exists & How It Works

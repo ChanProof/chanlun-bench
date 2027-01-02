@@ -110,6 +110,8 @@ chanlun-bench audit-csv \
 
 Python API 调用示例见 [`examples/csv_audit_quickstart.py`](examples/csv_audit_quickstart.py)。
 
+> **不想装 Python？零安装离线网页版：** 直接用浏览器双击打开 [`docs/web/csv-inspector.html`](docs/web/csv-inspector.html)，即可拖拽体检本地 CSV（100% 离线、零外部 CDN、零字节上传，支持 UTF-8 / GBK / GB18030 及中英双语切换）。
+
 ---
 
 ## 原理：为什么逐根截断能揪出隐蔽未来函数
